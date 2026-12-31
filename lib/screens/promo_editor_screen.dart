@@ -3,8 +3,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -20,17 +22,21 @@ class PromoEditorScreen extends StatefulWidget {
 
 class _PromoEditorScreenState extends State<PromoEditorScreen>
     with SingleTickerProviderStateMixin {
-  static const String _draftKey = 'promo_video_studio_draft_v2';
+  static const String _draftKey = 'promo_video_studio_draft_v3';
 
   final GlobalKey _previewBoundaryKey = GlobalKey();
+  final FlutterTts _tts = FlutterTts();
+
   late final AnimationController _controller;
   late final TextEditingController _headlineController;
   late final TextEditingController _subheadlineController;
+  late final TextEditingController _voiceTextController;
 
   PromoConfig _config = const PromoConfig();
   int _selectedSceneIndex = 0;
   bool _playAllScenes = true;
   bool _isExporting = false;
+  bool _isSpeaking = false;
   double _exportProgress = 0.0;
   String _exportStatus = '';
 
@@ -51,7 +57,92 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     _headlineController = TextEditingController(text: _activeScene.headline);
     _subheadlineController =
         TextEditingController(text: _activeScene.subheadline);
+    _voiceTextController =
+        TextEditingController(text: _activeScene.customVoiceText);
+
+    _initTts();
     _loadDraft();
+  }
+
+  Future<void> _initTts() async {
+    await _tts.awaitSpeakCompletion(true);
+    await _tts.awaitSynthCompletion(true);
+    _tts.setCompletionHandler(() {
+      if (mounted) setState(() => _isSpeaking = false);
+    });
+    _tts.setErrorHandler((_) {
+      if (mounted) setState(() => _isSpeaking = false);
+    });
+  }
+
+  Future<void> _previewVoice() async {
+    if (_isSpeaking) {
+      await _tts.stop();
+      setState(() => _isSpeaking = false);
+      return;
+    }
+
+    final text = _activeScene.effectiveVoiceText;
+    if (text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Isi teks scene dulu untuk tes suara.')),
+      );
+      return;
+    }
+
+    setState(() => _isSpeaking = true);
+    await _tts.setLanguage(_activeScene.voiceLanguage);
+    await _tts.setSpeechRate(_activeScene.voiceRate);
+    await _tts.setPitch(_activeScene.voicePitch);
+    await _tts.speak(text);
+  }
+
+  Future<List<SceneAudioClip>> _generateSceneAudioClips(
+    void Function(double progress, String status) onProgress,
+  ) async {
+    final clips = <SceneAudioClip>[];
+    final hasAnyVoice = _config.scenes.any(
+      (s) => s.enableVoiceover && s.effectiveVoiceText.isNotEmpty,
+    );
+    if (!hasAnyVoice) return clips;
+
+    final tempDir = await getTemporaryDirectory();
+    int elapsedMs = 0;
+
+    for (int i = 0; i < _config.scenes.length; i++) {
+      final scene = _config.scenes[i];
+      if (scene.enableVoiceover && scene.effectiveVoiceText.isNotEmpty) {
+        onProgress(0.05, 'Membuat suara Scene ${i + 1}...');
+        await _tts.setLanguage(scene.voiceLanguage);
+        await _tts.setSpeechRate(scene.voiceRate);
+        await _tts.setPitch(scene.voicePitch);
+
+        final fileName =
+            'promo_tts_${DateTime.now().millisecondsSinceEpoch}_$i.wav';
+        final fullPath = '${tempDir.path}/$fileName';
+
+        final res = await _tts.synthesizeToFile(
+          scene.effectiveVoiceText,
+          fullPath,
+          false,
+        );
+
+        // Di sebagian HP Android synthesizeToFile menyimpan berdasarkan nama file
+        if (File(fullPath).existsSync()) {
+          clips.add(SceneAudioClip(filePath: fullPath, startMs: elapsedMs));
+        } else if (res == 1) {
+          final fallbackPath = '${tempDir.path}/$fileName';
+          if (File(fallbackPath).existsSync()) {
+            clips.add(
+              SceneAudioClip(filePath: fallbackPath, startMs: elapsedMs),
+            );
+          }
+        }
+      }
+      elapsedMs += scene.durationSec * 1000;
+    }
+
+    return clips;
   }
 
   Future<void> _loadDraft() async {
@@ -81,6 +172,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   void _syncSceneControllers() {
     _headlineController.text = _activeScene.headline;
     _subheadlineController.text = _activeScene.subheadline;
+    _voiceTextController.text = _activeScene.customVoiceText;
   }
 
   void _syncControllerDuration() {
@@ -101,12 +193,16 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     _saveDraft();
   }
 
-  void _updateActiveScene(PromoScene updatedScene,
-      {bool updateDuration = false}) {
+  void _updateActiveScene(
+    PromoScene updatedScene, {
+    bool updateDuration = false,
+  }) {
     final list = List<PromoScene>.from(_config.scenes);
     list[_selectedSceneIndex] = updatedScene;
-    _updateConfig(_config.copyWith(scenes: list),
-        updateDuration: updateDuration);
+    _updateConfig(
+      _config.copyWith(scenes: list),
+      updateDuration: updateDuration,
+    );
   }
 
   void _selectScene(int index) {
@@ -136,6 +232,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       headline: 'Fitur Unggulan $newIndex',
       subheadline: 'Jelaskan keunggulan aplikasi di layar ini',
       durationSec: remaining,
+      sceneLayout: _config.scenes.length.isEven
+          ? SceneLayout.textLeft
+          : SceneLayout.textRight,
     );
     final list = [..._config.scenes, newScene];
     setState(() {
@@ -200,10 +299,12 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
 
   Future<void> _exportVideo() async {
     if (_isExporting) return;
+    await _tts.stop();
 
     final prevPlayAll = _playAllScenes;
     setState(() {
       _isExporting = true;
+      _isSpeaking = false;
       _playAllScenes = true;
       _exportProgress = 0.0;
       _exportStatus = 'Menyiapkan render ${_config.scenes.length} scene...';
@@ -237,13 +338,24 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       ),
     );
 
+    final generatedClips = <SceneAudioClip>[];
     try {
+      generatedClips.addAll(
+        await _generateSceneAudioClips((p, s) {
+          if (!mounted) return;
+          _exportProgress = p;
+          _exportStatus = s;
+          dialogSetState?.call(() {});
+        }),
+      );
+
       final mp4Path = await VideoExportService.exportPromoVideo(
         boundaryKey: _previewBoundaryKey,
         controller: _controller,
         durationMs: _config.durationMs,
         fps: _config.fps,
         isLandscape: _isLandscape,
+        audioClips: generatedClips,
         onProgress: (progress, status) {
           if (!mounted) return;
           _exportProgress = progress;
@@ -289,6 +401,12 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         SnackBar(content: Text('Gagal export: $e')),
       );
     } finally {
+      for (final c in generatedClips) {
+        final f = File(c.filePath);
+        if (f.existsSync()) {
+          await f.delete();
+        }
+      }
       if (mounted) {
         setState(() => _isExporting = false);
       }
@@ -335,7 +453,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     }
 
     final totalSec = _config.totalDurationSec.toDouble();
-    double targetSec = globalT * totalSec;
+    final targetSec = globalT * totalSec;
     double elapsed = 0;
 
     for (int i = 0; i < _config.scenes.length; i++) {
@@ -352,9 +470,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
 
   @override
   void dispose() {
+    _tts.stop();
     _controller.dispose();
     _headlineController.dispose();
     _subheadlineController.dispose();
+    _voiceTextController.dispose();
     super.dispose();
   }
 
@@ -421,14 +541,14 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         ),
         body: Column(
           children: [
-            // Area Preview Canvas
             Expanded(
               flex: _isLandscape ? 4 : 5,
               child: Container(
                 width: double.infinity,
                 color: Colors.black,
                 alignment: Alignment.center,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 child: AspectRatio(
                   aspectRatio: _config.numericAspectRatio,
                   child: ClipRRect(
@@ -441,11 +561,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 ),
               ),
             ),
-
-            // Bar Timeline Multi-Scene
             _buildSceneTimeline(),
-
-            // Tab Menu Kontrol yang Rapi
             const Material(
               child: TabBar(
                 tabs: [
@@ -456,7 +572,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 ],
               ),
             ),
-
             Expanded(
               flex: 6,
               child: TabBarView(
@@ -479,7 +594,10 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        color: Theme.of(context)
+            .colorScheme
+            .surfaceContainerHighest
+            .withValues(alpha: 0.45),
         border: Border(
           bottom: BorderSide(
             color: Theme.of(context).dividerColor.withValues(alpha: 0.25),
@@ -497,7 +615,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
               _syncControllerDuration();
             },
             icon: Icon(
-              _playAllScenes ? Icons.playlist_play_rounded : Icons.looks_one_rounded,
+              _playAllScenes
+                  ? Icons.playlist_play_rounded
+                  : Icons.looks_one_rounded,
             ),
           ),
           const SizedBox(width: 8),
@@ -524,7 +644,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                   onTap: () => _selectScene(index),
                   borderRadius: BorderRadius.circular(10),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
                       color: selected
                           ? Theme.of(context).colorScheme.primaryContainer
@@ -533,7 +654,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                       border: Border.all(
                         color: selected
                             ? Theme.of(context).colorScheme.primary
-                            : Theme.of(context).dividerColor.withValues(alpha: 0.4),
+                            : Theme.of(context)
+                                .dividerColor
+                                .withValues(alpha: 0.4),
                         width: selected ? 1.5 : 1,
                       ),
                     ),
@@ -565,12 +688,20 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'Scene ${index + 1}',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                              ),
+                            Row(
+                              children: [
+                                Text(
+                                  'Scene ${index + 1}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                if (scene.enableVoiceover) ...[
+                                  const SizedBox(width: 3),
+                                  const Icon(Icons.volume_up_rounded, size: 12),
+                                ],
+                              ],
                             ),
                             Text(
                               '${scene.durationSec} dtk',
@@ -605,8 +736,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           children: [
             Expanded(
               child: Text(
-                'Edit Scene ${_selectedSceneIndex + 1} dari ${_config.scenes.length}',
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                'Scene ${_selectedSceneIndex + 1} dari ${_config.scenes.length}',
+                style:
+                    const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
               ),
             ),
             IconButton(
@@ -654,6 +786,78 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           onChanged: (v) => _updateActiveScene(scene.copyWith(subheadline: v)),
         ),
         const SizedBox(height: 14),
+        const Text(
+          'Posisi Teks & HP (Scene Ini)',
+          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: SceneLayout.values.map((layout) {
+            return ChoiceChip(
+              label: Text(_layoutLabel(layout)),
+              selected: scene.sceneLayout == layout,
+              onSelected: (_) =>
+                  _updateActiveScene(scene.copyWith(sceneLayout: layout)),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<MockupAnimation>(
+                initialValue: scene.mockupAnimation,
+                decoration: const InputDecoration(
+                  labelText: 'Animasi Mockup',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: MockupAnimation.values
+                    .map(
+                      (a) => DropdownMenuItem(
+                        value: a,
+                        child: Text(_mockupAnimLabel(a)),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (a) {
+                  if (a != null) {
+                    _updateActiveScene(scene.copyWith(mockupAnimation: a));
+                    _replayAnimation();
+                  }
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: DropdownButtonFormField<TextAnimation>(
+                initialValue: scene.textAnimation,
+                decoration: const InputDecoration(
+                  labelText: 'Animasi Teks',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: TextAnimation.values
+                    .map(
+                      (a) => DropdownMenuItem(
+                        value: a,
+                        child: Text(_textAnimLabel(a)),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (a) {
+                  if (a != null) {
+                    _updateActiveScene(scene.copyWith(textAnimation: a));
+                    _replayAnimation();
+                  }
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
         Row(
           children: [
             Text(
@@ -668,7 +872,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           ],
         ),
         Slider(
-          value: scene.durationSec.toDouble().clamp(2, maxForThisScene.toDouble()),
+          value:
+              scene.durationSec.toDouble().clamp(2, maxForThisScene.toDouble()),
           min: 2,
           max: maxForThisScene.toDouble(),
           divisions: math.max(1, maxForThisScene - 2),
@@ -680,6 +885,104 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             );
           },
         ),
+        const Divider(height: 24),
+
+        // Pengaturan Auto Voiceover (TTS) per Scene
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.record_voice_over_rounded),
+          title: const Text(
+            'Auto Voiceover dari Teks',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+          ),
+          subtitle: const Text(
+            'Otomatis ubah teks scene ini menjadi suara (offline)',
+            style: TextStyle(fontSize: 11),
+          ),
+          value: scene.enableVoiceover,
+          onChanged: (val) =>
+              _updateActiveScene(scene.copyWith(enableVoiceover: val)),
+        ),
+        if (scene.enableVoiceover) ...[
+          const SizedBox(height: 8),
+          TextField(
+            controller: _voiceTextController,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: 'Naskah Suara (opsional)',
+              hintText: 'Kosongkan untuk pakai Headline + Subheadline',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (v) =>
+                _updateActiveScene(scene.copyWith(customVoiceText: v)),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Text('Bahasa:', style: TextStyle(fontSize: 12)),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                label: const Text('Indonesia'),
+                selected: scene.voiceLanguage == 'id-ID',
+                onSelected: (_) => _updateActiveScene(
+                  scene.copyWith(voiceLanguage: 'id-ID'),
+                ),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: const Text('English'),
+                selected: scene.voiceLanguage == 'en-US',
+                onSelected: (_) => _updateActiveScene(
+                  scene.copyWith(voiceLanguage: 'en-US'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Text(
+                'Kecepatan: ${(scene.voiceRate * 2).toStringAsFixed(2)}x',
+                style: const TextStyle(fontSize: 12),
+              ),
+              Expanded(
+                child: Slider(
+                  value: scene.voiceRate.clamp(0.25, 0.8),
+                  min: 0.25,
+                  max: 0.8,
+                  onChanged: (v) =>
+                      _updateActiveScene(scene.copyWith(voiceRate: v)),
+                ),
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              Text(
+                'Nada: ${scene.voicePitch.toStringAsFixed(2)}',
+                style: const TextStyle(fontSize: 12),
+              ),
+              Expanded(
+                child: Slider(
+                  value: scene.voicePitch.clamp(0.7, 1.4),
+                  min: 0.7,
+                  max: 1.4,
+                  onChanged: (v) =>
+                      _updateActiveScene(scene.copyWith(voicePitch: v)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          OutlinedButton.icon(
+            onPressed: _previewVoice,
+            icon: Icon(
+              _isSpeaking ? Icons.stop_rounded : Icons.play_arrow_rounded,
+            ),
+            label: Text(_isSpeaking ? 'Hentikan Suara' : 'Test Suara Scene'),
+          ),
+        ],
       ],
     );
   }
@@ -689,28 +992,10 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       padding: const EdgeInsets.all(16),
       children: [
         const Text(
-          'Posisi Teks & HP',
+          'Model Mockup HP (Berlaku untuk Semua Scene)',
           style: TextStyle(fontWeight: FontWeight.w600),
         ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: SceneLayout.values.map((layout) {
-            return ChoiceChip(
-              label: Text(_layoutLabel(layout)),
-              selected: _config.sceneLayout == layout,
-              onSelected: (_) =>
-                  _updateConfig(_config.copyWith(sceneLayout: layout)),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 16),
-        const Text(
-          'Model Mockup HP',
-          style: TextStyle(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -724,46 +1009,14 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           }).toList(),
         ),
         const SizedBox(height: 16),
-        DropdownButtonFormField<MockupAnimation>(
-          initialValue: _config.mockupAnimation,
-          decoration: const InputDecoration(
-            labelText: 'Animasi HP',
-            border: OutlineInputBorder(),
-            isDense: true,
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              'Tips: Posisi teks, animasi teks, animasi mockup, dan suara sekarang diatur terpisah untuk tiap scene di tab "Scene".',
+              style: TextStyle(fontSize: 12, color: Colors.grey[400]),
+            ),
           ),
-          items: MockupAnimation.values
-              .map((a) => DropdownMenuItem(
-                    value: a,
-                    child: Text(_mockupAnimLabel(a)),
-                  ))
-              .toList(),
-          onChanged: (a) {
-            if (a != null) {
-              _updateConfig(_config.copyWith(mockupAnimation: a));
-              _replayAnimation();
-            }
-          },
-        ),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<TextAnimation>(
-          initialValue: _config.textAnimation,
-          decoration: const InputDecoration(
-            labelText: 'Animasi Teks',
-            border: OutlineInputBorder(),
-            isDense: true,
-          ),
-          items: TextAnimation.values
-              .map((a) => DropdownMenuItem(
-                    value: a,
-                    child: Text(_textAnimLabel(a)),
-                  ))
-              .toList(),
-          onChanged: (a) {
-            if (a != null) {
-              _updateConfig(_config.copyWith(textAnimation: a));
-              _replayAnimation();
-            }
-          },
         ),
       ],
     );
@@ -849,6 +1102,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
 
   Widget _buildExportTab() {
     final (resW, resH) = _config.targetResolution;
+    final voicedCount =
+        _config.scenes.where((s) => s.enableVoiceover).length;
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -904,6 +1160,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 ),
                 const SizedBox(height: 6),
                 Text('Jumlah Scene: ${_config.scenes.length} scene'),
+                Text('Scene dengan Suara: $voicedCount scene'),
                 Text('Total Durasi: ${_config.totalDurationSec} detik'),
                 Text('Resolusi Output: ${resW}x$resH @ ${_config.fps}fps'),
               ],
@@ -944,20 +1201,18 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             final (sceneIdx, scene, localT) =
                 _resolveSceneAt(_controller.value);
 
-            final effectiveLayout = switch (_config.sceneLayout) {
+            final effectiveLayout = switch (scene.sceneLayout) {
               SceneLayout.autoAlternate => _isLandscape
                   ? (sceneIdx.isEven
                       ? SceneLayout.textLeft
                       : SceneLayout.textRight)
                   : SceneLayout.textTop,
-              _ => _config.sceneLayout,
+              _ => scene.sceneLayout,
             };
 
             final isSideBySide = effectiveLayout == SceneLayout.textLeft ||
                 effectiveLayout == SceneLayout.textRight;
             final textOnLeft = effectiveLayout == SceneLayout.textLeft;
-
-            // Kemiringan 3D menghadap ke arah teks
             final baseTiltDirection = textOnLeft ? -1.0 : 1.0;
 
             return Container(
@@ -1057,7 +1312,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
 
     final enterT = Curves.easeOutCubic.transform((t / 0.25).clamp(0.0, 1.0));
 
-    switch (_config.textAnimation) {
+    switch (scene.textAnimation) {
       case TextAnimation.none:
         break;
       case TextAnimation.fade:
@@ -1141,7 +1396,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     double scale = 1.0;
     double tiltY = 0.0;
 
-    switch (_config.mockupAnimation) {
+    switch (scene.mockupAnimation) {
       case MockupAnimation.none:
         break;
       case MockupAnimation.fade:
