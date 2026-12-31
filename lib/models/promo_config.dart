@@ -14,11 +14,65 @@ enum MockupAnimation { none, fade, slideUp, zoom, floatIdle, tilt3d }
 enum TextAnimation { none, fade, slideUp, pop, typewriter }
 enum BgType { solid, gradient }
 enum BgDirection { diagonal, vertical, horizontal }
+enum SceneLayout { autoAlternate, textLeft, textRight, textTop }
 
-class PromoConfig {
+class PromoScene {
+  final String id;
   final String headline;
   final String subheadline;
   final String? localImagePath;
+  final int durationSec;
+
+  const PromoScene({
+    required this.id,
+    this.headline = 'Judul Scene',
+    this.subheadline = 'Jelaskan fitur unggulanmu di sini',
+    this.localImagePath,
+    this.durationSec = 5,
+  });
+
+  PromoScene copyWith({
+    String? id,
+    String? headline,
+    String? subheadline,
+    String? localImagePath,
+    bool clearImage = false,
+    int? durationSec,
+  }) {
+    return PromoScene(
+      id: id ?? this.id,
+      headline: headline ?? this.headline,
+      subheadline: subheadline ?? this.subheadline,
+      localImagePath:
+          clearImage ? null : (localImagePath ?? this.localImagePath),
+      durationSec: durationSec ?? this.durationSec,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'headline': headline,
+        'subheadline': subheadline,
+        'localImagePath': localImagePath,
+        'durationSec': durationSec,
+      };
+
+  factory PromoScene.fromMap(Map<String, dynamic> map) {
+    return PromoScene(
+      id: (map['id'] as String?) ??
+          DateTime.now().microsecondsSinceEpoch.toString(),
+      headline: (map['headline'] as String?) ?? 'Judul Scene',
+      subheadline: (map['subheadline'] as String?) ??
+          'Jelaskan fitur unggulanmu di sini',
+      localImagePath: map['localImagePath'] as String?,
+      durationSec: ((map['durationSec'] as int?) ?? 5).clamp(2, 30),
+    );
+  }
+}
+
+class PromoConfig {
+  final List<PromoScene> scenes;
+  final SceneLayout sceneLayout;
   final VideoAspectRatio aspectRatio;
   final MockupType mockupType;
   final MockupAnimation mockupAnimation;
@@ -29,26 +83,44 @@ class PromoConfig {
   final Color bgColorEnd;
   final Color deviceColor;
   final Color textColor;
-  final int durationMs;
   final int fps;
 
   const PromoConfig({
-    this.headline = 'Kelola Bisnismu Lebih Cepat',
-    this.subheadline = 'Praktis langsung dari HP kamu',
-    this.localImagePath,
-    this.aspectRatio = VideoAspectRatio.portrait9x16,
-    this.mockupType = MockupType.iphonePro,
-    this.mockupAnimation = MockupAnimation.slideUp,
-    this.textAnimation = TextAnimation.fade,
+    this.scenes = const [
+      PromoScene(
+        id: 'scene_1',
+        headline: 'Kasir POS Laundry',
+        subheadline: 'Aplikasi kasir berbasis Android dengan sistem Multi-Outlet',
+        durationSec: 5,
+      ),
+      PromoScene(
+        id: 'scene_2',
+        headline: 'Pantau Semua Laporan Keuangan',
+        subheadline: 'Ringkasan penjualan dan laba bersih tersaji otomatis',
+        durationSec: 5,
+      ),
+    ],
+    this.sceneLayout = SceneLayout.autoAlternate,
+    this.aspectRatio = VideoAspectRatio.landscape16x9,
+    this.mockupType = MockupType.galaxyUltra,
+    this.mockupAnimation = MockupAnimation.tilt3d,
+    this.textAnimation = TextAnimation.slideUp,
     this.bgType = BgType.gradient,
     this.bgDirection = BgDirection.diagonal,
-    this.bgColor = const Color(0xFF0F172A),
-    this.bgColorEnd = const Color(0xFF1D4ED8),
+    this.bgColor = const Color(0xFF0E3B4F),
+    this.bgColorEnd = const Color(0xFF0A1926),
     this.deviceColor = const Color(0xFF1E293B),
     this.textColor = Colors.white,
-    this.durationMs = 4000,
-    this.fps = 60,
+    this.fps = 30,
   });
+
+  int get totalDurationSec {
+    if (scenes.isEmpty) return 4;
+    final sum = scenes.fold<int>(0, (acc, s) => acc + s.durationSec);
+    return sum.clamp(2, 60);
+  }
+
+  int get durationMs => totalDurationSec * 1000;
 
   double get numericAspectRatio =>
       aspectRatio == VideoAspectRatio.portrait9x16 ? (9 / 16) : (16 / 9);
@@ -57,9 +129,8 @@ class PromoConfig {
       aspectRatio == VideoAspectRatio.portrait9x16 ? (1080, 1920) : (1920, 1080);
 
   PromoConfig copyWith({
-    String? headline,
-    String? subheadline,
-    String? localImagePath,
+    List<PromoScene>? scenes,
+    SceneLayout? sceneLayout,
     VideoAspectRatio? aspectRatio,
     MockupType? mockupType,
     MockupAnimation? mockupAnimation,
@@ -70,13 +141,11 @@ class PromoConfig {
     Color? bgColorEnd,
     Color? deviceColor,
     Color? textColor,
-    int? durationMs,
     int? fps,
   }) {
     return PromoConfig(
-      headline: headline ?? this.headline,
-      subheadline: subheadline ?? this.subheadline,
-      localImagePath: localImagePath ?? this.localImagePath,
+      scenes: scenes ?? this.scenes,
+      sceneLayout: sceneLayout ?? this.sceneLayout,
       aspectRatio: aspectRatio ?? this.aspectRatio,
       mockupType: mockupType ?? this.mockupType,
       mockupAnimation: mockupAnimation ?? this.mockupAnimation,
@@ -87,7 +156,6 @@ class PromoConfig {
       bgColorEnd: bgColorEnd ?? this.bgColorEnd,
       deviceColor: deviceColor ?? this.deviceColor,
       textColor: textColor ?? this.textColor,
-      durationMs: durationMs ?? this.durationMs,
       fps: fps ?? this.fps,
     );
   }
@@ -113,9 +181,8 @@ class PromoConfig {
   }
 
   Map<String, dynamic> toMap() => {
-        'headline': headline,
-        'subheadline': subheadline,
-        'localImagePath': localImagePath,
+        'scenes': scenes.map((s) => s.toMap()).toList(),
+        'sceneLayout': sceneLayout.name,
         'aspectRatio': aspectRatio.name,
         'mockupType': mockupType.name,
         'mockupAnimation': mockupAnimation.name,
@@ -126,7 +193,6 @@ class PromoConfig {
         'bgColorEnd': bgColorEnd.toARGB32(),
         'deviceColor': deviceColor.toARGB32(),
         'textColor': textColor.toARGB32(),
-        'durationMs': durationMs,
         'fps': fps,
       };
 
@@ -142,30 +208,59 @@ class PromoConfig {
       return fallback;
     }
 
+    List<PromoScene> parsedScenes = [];
+    final rawScenes = map['scenes'];
+    if (rawScenes is List && rawScenes.isNotEmpty) {
+      parsedScenes = rawScenes
+          .whereType>()
+          .map(PromoScene.fromMap)
+          .toList();
+    } else if (map['headline'] != null) {
+      // Kompatibilitas draft lama (single scene)
+      parsedScenes = [
+        PromoScene(
+          id: 'scene_1',
+          headline: (map['headline'] as String?) ?? 'Kelola Bisnismu Lebih Cepat',
+          subheadline: (map['subheadline'] as String?) ??
+              'Praktis langsung dari HP kamu',
+          localImagePath: map['localImagePath'] as String?,
+          durationSec: (((map['durationMs'] as int?) ?? 4000) / 1000)
+              .round()
+              .clamp(2, 30),
+        ),
+      ];
+    }
+
+    if (parsedScenes.isEmpty) {
+      parsedScenes = const PromoConfig().scenes;
+    }
+
     return PromoConfig(
-      headline: (map['headline'] as String?) ?? 'Kelola Bisnismu Lebih Cepat',
-      subheadline:
-          (map['subheadline'] as String?) ?? 'Praktis langsung dari HP kamu',
-      localImagePath: map['localImagePath'] as String?,
+      scenes: parsedScenes,
+      sceneLayout: enumByName(
+        SceneLayout.values,
+        map['sceneLayout'] as String?,
+        SceneLayout.autoAlternate,
+      ),
       aspectRatio: enumByName(
         VideoAspectRatio.values,
         map['aspectRatio'] as String?,
-        VideoAspectRatio.portrait9x16,
+        VideoAspectRatio.landscape16x9,
       ),
       mockupType: enumByName(
         MockupType.values,
         map['mockupType'] as String?,
-        MockupType.iphonePro,
+        MockupType.galaxyUltra,
       ),
       mockupAnimation: enumByName(
         MockupAnimation.values,
         map['mockupAnimation'] as String?,
-        MockupAnimation.slideUp,
+        MockupAnimation.tilt3d,
       ),
       textAnimation: enumByName(
         TextAnimation.values,
         map['textAnimation'] as String?,
-        TextAnimation.fade,
+        TextAnimation.slideUp,
       ),
       bgType: enumByName(
         BgType.values,
@@ -177,12 +272,11 @@ class PromoConfig {
         map['bgDirection'] as String?,
         BgDirection.diagonal,
       ),
-      bgColor: Color((map['bgColor'] as int?) ?? 0xFF0F172A),
-      bgColorEnd: Color((map['bgColorEnd'] as int?) ?? 0xFF1D4ED8),
+      bgColor: Color((map['bgColor'] as int?) ?? 0xFF0E3B4F),
+      bgColorEnd: Color((map['bgColorEnd'] as int?) ?? 0xFF0A1926),
       deviceColor: Color((map['deviceColor'] as int?) ?? 0xFF1E293B),
       textColor: Color((map['textColor'] as int?) ?? 0xFFFFFFFF),
-      durationMs: (map['durationMs'] as int?) ?? 4000,
-      fps: (map['fps'] as int?) ?? 60,
+      fps: (map['fps'] as int?) ?? 30,
     );
   }
 }
