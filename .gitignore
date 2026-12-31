@@ -1,0 +1,26 @@
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+
+# IDE related
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Android signing & env
+android/key.properties
+*.jks
+*.keystore
+.env
+
+# Temp exported videos
+*.mp4
+promo_frames_*
