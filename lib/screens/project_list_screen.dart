@@ -139,8 +139,7 @@ class _ProjectListScreenState extends State<ProjectListScreen> {
     );
 
     if (name == null) return;
-    final finalName =
-        name.isEmpty ? 'Project ${_projects.length + 1}' : name;
+    final finalName = name.isEmpty ? 'Project ${_projects.length + 1}' : name;
 
     final newProject = PromoProject(
       id: 'proj_${DateTime.now().millisecondsSinceEpoch}',
@@ -254,7 +253,21 @@ class _ProjectListScreenState extends State<ProjectListScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Promo Video Studio'),
+        title: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset(
+                'assets/app_icon.png',
+                width: 30,
+                height: 30,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Text('Promo Video Studio'),
+          ],
+        ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _createProject,
