@@ -9,7 +9,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  audioplayers: ^6.1.0
   cupertino_icons: ^1.0.8
+  file_selector: ^1.0.3
   ffmpeg_kit_flutter_new: ^6.0.2
   flutter_colorpicker: ^1.1.0
   flutter_tts: ^4.2.0
@@ -33,6 +35,7 @@ flutter:
   assets:
     - assets/app_icon.png
     - assets/three_mockup.html
+    - assets/sfx/
 
 flutter_launcher_icons:
   android: true
