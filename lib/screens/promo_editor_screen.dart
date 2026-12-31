@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -52,8 +51,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     if (raw == null || raw.isEmpty) return;
 
     try {
-      final map = jsonDecode(raw) as Map<String, dynamic>;
-      final loaded = PromoConfig.fromJson(map);
+      final loaded = PromoConfig.fromJson(raw);
       if (!mounted) return;
       setState(() {
         _config = loaded;
@@ -70,7 +68,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   Future<void> _saveDraft() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_draftKey, jsonEncode(_config.toJson()));
+      await prefs.setString(_draftKey, _config.toJson());
     } catch (_) {}
   }
 
@@ -82,7 +80,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   Future<void> _pickScreenshot() async {
     final file = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (file == null) return;
-    _updateConfig(_config.copyWith(imagePath: file.path));
+    _updateConfig(_config.copyWith(localImagePath: file.path));
   }
 
   void _replayAnimation() {
@@ -100,11 +98,14 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       _exportStatus = 'Menyiapkan render...';
     });
 
+    StateSetter? dialogSetState;
+
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (_) => StatefulBuilder(
         builder: (context, setDialogState) {
+          dialogSetState = setDialogState;
           return AlertDialog(
             title: const Text('Export Video MP4'),
             content: Column(
@@ -130,13 +131,12 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         controller: _controller,
         durationMs: _config.durationMs,
         fps: _config.fps,
-        isLandscape: _config.isLandscape,
+        isLandscape: _config.aspectRatio == VideoAspectRatio.landscape16x9,
         onProgress: (progress, status) {
           if (!mounted) return;
-          setState(() {
-            _exportProgress = progress;
-            _exportStatus = status;
-          });
+          _exportProgress = progress;
+          _exportStatus = status;
+          dialogSetState?.call(() {});
         },
       );
 
@@ -221,31 +221,39 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     super.dispose();
   }
 
-  bool _isDesktopDevice(DeviceType type) {
-    return type == DeviceType.macbookPro || type == DeviceType.desktopBrowser;
-  }
+  String _mockupLabel(MockupType type) => switch (type) {
+        MockupType.iphonePro => 'iPhone Pro',
+        MockupType.androidModern => 'Android Modern',
+        MockupType.minimal => 'Minimal',
+        MockupType.macbookPro => 'MacBook Pro',
+        MockupType.desktopBrowser => 'Browser Desktop',
+      };
 
-  Alignment _gradientBegin(GradientDirection dir) {
-    switch (dir) {
-      case GradientDirection.diagonal:
-        return Alignment.topLeft;
-      case GradientDirection.vertical:
-        return Alignment.topCenter;
-      case GradientDirection.horizontal:
-        return Alignment.centerLeft;
-    }
-  }
+  String _mockupAnimLabel(MockupAnimation anim) => switch (anim) {
+        MockupAnimation.none => 'Diam',
+        MockupAnimation.fade => 'Fade',
+        MockupAnimation.slideUp => 'Slide Up',
+        MockupAnimation.zoom => 'Zoom',
+        MockupAnimation.floatIdle => 'Floating',
+        MockupAnimation.tilt3d => '3D Tilt',
+      };
 
-  Alignment _gradientEnd(GradientDirection dir) {
-    switch (dir) {
-      case GradientDirection.diagonal:
-        return Alignment.bottomRight;
-      case GradientDirection.vertical:
-        return Alignment.bottomCenter;
-      case GradientDirection.horizontal:
-        return Alignment.centerRight;
-    }
-  }
+  String _textAnimLabel(TextAnimation anim) => switch (anim) {
+        TextAnimation.none => 'Diam',
+        TextAnimation.fade => 'Fade',
+        TextAnimation.slideUp => 'Slide Up',
+        TextAnimation.pop => 'Pop',
+        TextAnimation.typewriter => 'Typewriter',
+      };
+
+  String _bgDirLabel(BgDirection dir) => switch (dir) {
+        BgDirection.diagonal => 'Diagonal',
+        BgDirection.vertical => 'Vertikal',
+        BgDirection.horizontal => 'Horizontal',
+      };
+
+  bool get _isLandscape =>
+      _config.aspectRatio == VideoAspectRatio.landscape16x9;
 
   @override
   Widget build(BuildContext context) {
@@ -276,7 +284,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
               alignment: Alignment.center,
               padding: const EdgeInsets.all(16),
               child: AspectRatio(
-                aspectRatio: _config.isLandscape ? 16 / 9 : 9 / 16,
+                aspectRatio: _config.numericAspectRatio,
                 child: RepaintBoundary(
                   key: _previewBoundaryKey,
                   child: _buildCanvas(),
@@ -291,7 +299,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                // Input Teks & Screenshot
                 TextField(
                   controller: _headlineController,
                   decoration: const InputDecoration(
@@ -317,14 +324,13 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                   onPressed: _pickScreenshot,
                   icon: const Icon(Icons.photo_library_outlined),
                   label: Text(
-                    _config.imagePath == null
+                    _config.localImagePath == null
                         ? 'Pilih Screenshot dari Galeri'
                         : 'Ganti Screenshot',
                   ),
                 ),
 
                 const SizedBox(height: 16),
-                // Rasio Video & Mockup Device
                 Row(
                   children: [
                     const Text(
@@ -334,16 +340,22 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                     const SizedBox(width: 8),
                     ChoiceChip(
                       label: const Text('9:16 (HP)'),
-                      selected: !_config.isLandscape,
-                      onSelected: (_) =>
-                          _updateConfig(_config.copyWith(isLandscape: false)),
+                      selected: !_isLandscape,
+                      onSelected: (_) => _updateConfig(
+                        _config.copyWith(
+                          aspectRatio: VideoAspectRatio.portrait9x16,
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 8),
                     ChoiceChip(
                       label: const Text('16:9 (Desktop)'),
-                      selected: _config.isLandscape,
-                      onSelected: (_) =>
-                          _updateConfig(_config.copyWith(isLandscape: true)),
+                      selected: _isLandscape,
+                      onSelected: (_) => _updateConfig(
+                        _config.copyWith(
+                          aspectRatio: VideoAspectRatio.landscape16x9,
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -351,46 +363,50 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
-                  children: DeviceType.values.map((type) {
+                  children: MockupType.values.map((type) {
                     return ChoiceChip(
-                      label: Text(type.label),
-                      selected: _config.deviceType == type,
+                      label: Text(_mockupLabel(type)),
+                      selected: _config.mockupType == type,
                       onSelected: (_) {
-                        final autoLandscape = _isDesktopDevice(type);
-                        _updateConfig(_config.copyWith(
-                          deviceType: type,
-                          isLandscape: autoLandscape,
-                        ));
+                        final autoDesktop = type == MockupType.macbookPro ||
+                            type == MockupType.desktopBrowser;
+                        _updateConfig(
+                          _config.copyWith(
+                            mockupType: type,
+                            aspectRatio: autoDesktop
+                                ? VideoAspectRatio.landscape16x9
+                                : VideoAspectRatio.portrait9x16,
+                          ),
+                        );
                       },
                     );
                   }).toList(),
                 ),
 
                 const SizedBox(height: 16),
-                // Animasi Device & Teks
-                DropdownButtonFormField<DeviceAnimation>(
-                  value: _config.deviceAnimation,
+                DropdownButtonFormField<MockupAnimation>(
+                  initialValue: _config.mockupAnimation,
                   decoration: const InputDecoration(
                     labelText: 'Animasi Device',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
-                  items: DeviceAnimation.values
+                  items: MockupAnimation.values
                       .map((a) => DropdownMenuItem(
                             value: a,
-                            child: Text(a.label),
+                            child: Text(_mockupAnimLabel(a)),
                           ))
                       .toList(),
                   onChanged: (a) {
                     if (a != null) {
-                      _updateConfig(_config.copyWith(deviceAnimation: a));
+                      _updateConfig(_config.copyWith(mockupAnimation: a));
                       _replayAnimation();
                     }
                   },
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<TextAnimation>(
-                  value: _config.textAnimation,
+                  initialValue: _config.textAnimation,
                   decoration: const InputDecoration(
                     labelText: 'Animasi Teks',
                     border: OutlineInputBorder(),
@@ -399,7 +415,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                   items: TextAnimation.values
                       .map((a) => DropdownMenuItem(
                             value: a,
-                            child: Text(a.label),
+                            child: Text(_textAnimLabel(a)),
                           ))
                       .toList(),
                   onChanged: (a) {
@@ -411,23 +427,25 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 ),
 
                 const SizedBox(height: 16),
-                // Background Solid / Gradasi
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Background Gradasi'),
-                  value: _config.useGradient,
-                  onChanged: (val) =>
-                      _updateConfig(_config.copyWith(useGradient: val)),
+                  value: _config.bgType == BgType.gradient,
+                  onChanged: (val) => _updateConfig(
+                    _config.copyWith(
+                      bgType: val ? BgType.gradient : BgType.solid,
+                    ),
+                  ),
                 ),
-                if (_config.useGradient)
+                if (_config.bgType == BgType.gradient)
                   Wrap(
                     spacing: 6,
-                    children: GradientDirection.values.map((d) {
+                    children: BgDirection.values.map((d) {
                       return ChoiceChip(
-                        label: Text(d.label),
-                        selected: _config.gradientDirection == d,
+                        label: Text(_bgDirLabel(d)),
+                        selected: _config.bgDirection == d,
                         onSelected: (_) => _updateConfig(
-                          _config.copyWith(gradientDirection: d),
+                          _config.copyWith(bgDirection: d),
                         ),
                       );
                     }).toList(),
@@ -439,46 +457,46 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                   children: [
                     _colorChip(
                       label: 'BG Awal',
-                      color: Color(_config.bgColorStart),
+                      color: _config.bgColor,
                       onTap: () => _pickColor(
                         title: 'Pilih BG Awal',
-                        current: Color(_config.bgColorStart),
+                        current: _config.bgColor,
                         onSelected: (c) => _updateConfig(
-                          _config.copyWith(bgColorStart: c.toARGB32()),
+                          _config.copyWith(bgColor: c),
                         ),
                       ),
                     ),
-                    if (_config.useGradient)
+                    if (_config.bgType == BgType.gradient)
                       _colorChip(
                         label: 'BG Akhir',
-                        color: Color(_config.bgColorEnd),
+                        color: _config.bgColorEnd,
                         onTap: () => _pickColor(
                           title: 'Pilih BG Akhir',
-                          current: Color(_config.bgColorEnd),
+                          current: _config.bgColorEnd,
                           onSelected: (c) => _updateConfig(
-                            _config.copyWith(bgColorEnd: c.toARGB32()),
+                            _config.copyWith(bgColorEnd: c),
                           ),
                         ),
                       ),
                     _colorChip(
                       label: 'Frame Device',
-                      color: Color(_config.frameColor),
+                      color: _config.deviceColor,
                       onTap: () => _pickColor(
                         title: 'Pilih Warna Frame',
-                        current: Color(_config.frameColor),
+                        current: _config.deviceColor,
                         onSelected: (c) => _updateConfig(
-                          _config.copyWith(frameColor: c.toARGB32()),
+                          _config.copyWith(deviceColor: c),
                         ),
                       ),
                     ),
                     _colorChip(
                       label: 'Teks',
-                      color: Color(_config.textColor),
+                      color: _config.textColor,
                       onTap: () => _pickColor(
                         title: 'Pilih Warna Teks',
-                        current: Color(_config.textColor),
+                        current: _config.textColor,
                         onSelected: (c) => _updateConfig(
-                          _config.copyWith(textColor: c.toARGB32()),
+                          _config.copyWith(textColor: c),
                         ),
                       ),
                     ),
@@ -486,7 +504,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 ),
 
                 const SizedBox(height: 16),
-                // Durasi (2–60 detik) & FPS
                 Row(
                   children: [
                     Text(
@@ -552,28 +569,15 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   }
 
   Widget _buildCanvas() {
-    final bgDecoration = _config.useGradient
-        ? BoxDecoration(
-            gradient: LinearGradient(
-              begin: _gradientBegin(_config.gradientDirection),
-              end: _gradientEnd(_config.gradientDirection),
-              colors: [
-                Color(_config.bgColorStart),
-                Color(_config.bgColorEnd),
-              ],
-            ),
-          )
-        : BoxDecoration(color: Color(_config.bgColorStart));
-
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
         final t = _controller.value;
         return Container(
-          decoration: bgDecoration,
+          decoration: _config.backgroundDecoration,
           padding: EdgeInsets.symmetric(
-            horizontal: _config.isLandscape ? 28 : 20,
-            vertical: _config.isLandscape ? 20 : 28,
+            horizontal: _isLandscape ? 28 : 20,
+            vertical: _isLandscape ? 20 : 28,
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -589,7 +593,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   }
 
   Widget _buildAnimatedText(double t) {
-    final textColor = Color(_config.textColor);
+    final textColor = _config.textColor;
     final headline = _config.headline;
     final subheadline = _config.subheadline;
 
@@ -615,7 +619,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         scale = 0.8 + (enterT * 0.2);
         break;
       case TextAnimation.typewriter:
-        final chars = (headline.length * enterT).round().clamp(0, headline.length);
+        final chars =
+            (headline.length * enterT).round().clamp(0, headline.length);
         shownHeadline = headline.substring(0, chars);
         break;
     }
@@ -633,7 +638,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: textColor,
-                  fontSize: _config.isLandscape ? 22 : 20,
+                  fontSize: _isLandscape ? 22 : 20,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -644,7 +649,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: textColor.withValues(alpha: 0.85),
-                    fontSize: _config.isLandscape ? 13 : 12,
+                    fontSize: _isLandscape ? 13 : 12,
                   ),
                 ),
               ],
@@ -662,24 +667,24 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     double scale = 1.0;
     double tiltY = 0.0;
 
-    switch (_config.deviceAnimation) {
-      case DeviceAnimation.none:
+    switch (_config.mockupAnimation) {
+      case MockupAnimation.none:
         break;
-      case DeviceAnimation.fade:
+      case MockupAnimation.fade:
         opacity = enterT;
         break;
-      case DeviceAnimation.slideUp:
+      case MockupAnimation.slideUp:
         opacity = enterT;
         offsetY = (1 - enterT) * 32;
         break;
-      case DeviceAnimation.zoom:
+      case MockupAnimation.zoom:
         opacity = enterT;
         scale = 0.82 + (enterT * 0.18);
         break;
-      case DeviceAnimation.floating:
+      case MockupAnimation.floatIdle:
         offsetY = math.sin(t * math.pi * 2) * 8;
         break;
-      case DeviceAnimation.tilt3D:
+      case MockupAnimation.tilt3d:
         tiltY = math.sin(t * math.pi * 2) * 0.18;
         break;
     }
@@ -705,11 +710,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   }
 
   Widget _buildDeviceMockup() {
-    final frameColor = Color(_config.frameColor);
-    final screenContent = _config.imagePath != null &&
-            File(_config.imagePath!).existsSync()
+    final frameColor = _config.deviceColor;
+    final screenContent = _config.localImagePath != null &&
+            File(_config.localImagePath!).existsSync()
         ? Image.file(
-            File(_config.imagePath!),
+            File(_config.localImagePath!),
             fit: BoxFit.cover,
             width: double.infinity,
             height: double.infinity,
@@ -724,7 +729,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             ),
           );
 
-    if (_config.deviceType == DeviceType.macbookPro) {
+    if (_config.mockupType == MockupType.macbookPro) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -777,7 +782,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       );
     }
 
-    if (_config.deviceType == DeviceType.desktopBrowser) {
+    if (_config.mockupType == MockupType.desktopBrowser) {
       return AspectRatio(
         aspectRatio: 16 / 10,
         child: Container(
@@ -787,10 +792,10 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           ),
           child: Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 child: Row(
-                  children: const [
+                  children: [
                     CircleAvatar(radius: 4, backgroundColor: Colors.redAccent),
                     SizedBox(width: 5),
                     CircleAvatar(radius: 4, backgroundColor: Colors.amber),
@@ -813,9 +818,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       );
     }
 
-    // Mockup HP (iPhone Pro, Android Modern, Minimal)
-    final double borderWidth = _config.deviceType == DeviceType.minimal ? 3 : 6;
-    final double radius = _config.deviceType == DeviceType.androidModern ? 18 : 26;
+    final double borderWidth = _config.mockupType == MockupType.minimal ? 3 : 6;
+    final double radius =
+        _config.mockupType == MockupType.androidModern ? 18 : 26;
 
     return AspectRatio(
       aspectRatio: 9 / 19.5,
@@ -830,7 +835,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           child: Stack(
             children: [
               screenContent,
-              if (_config.deviceType == DeviceType.iphonePro)
+              if (_config.mockupType == MockupType.iphonePro)
                 Align(
                   alignment: Alignment.topCenter,
                   child: Container(
