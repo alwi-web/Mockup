@@ -13,9 +13,13 @@ class ThreeDeviceController {
 
   bool get isReady => _ready;
 
-  void _attach(WebViewController web) {
+  Future<void> _attach(WebViewController web) async {
     _web = web;
-    _ready = true;
+    // Halaman selesai dimuat belum berarti three.js berhasil dimuat
+    final result = await web.runJavaScriptReturningResult(
+      "typeof window.captureFrame === 'function'",
+    );
+    _ready = result.toString() == 'true';
   }
 
   void _handleFrameMessage(String dataUrl) {
@@ -37,6 +41,20 @@ class ThreeDeviceController {
     if (!_ready || _web == null) return;
     final hex = '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2)}';
     await _web!.runJavaScript("window.setPhoneColor && window.setPhoneColor('$hex');");
+  }
+
+  Future<void> setBackground(Color from, Color to, String direction) async {
+    if (!_ready || _web == null) return;
+    String hex(Color c) =>
+        '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2)}';
+    await _web!.runJavaScript(
+      "window.setBackground && window.setBackground('${hex(from)}', '${hex(to)}', '$direction');",
+    );
+  }
+
+  Future<void> setModel(String model) async {
+    if (!_ready || _web == null) return;
+    await _web!.runJavaScript("window.setModel && window.setModel('$model');");
   }
 
   Future<void> setMode(String mode) async {
@@ -83,6 +101,10 @@ class ThreeDeviceView extends StatefulWidget {
   final String? screenImagePath;
   final Color phoneColor;
   final String mode; // 'spin3d' | 'heroTilt'
+  final String model; // 'samsung' | 'iphone' | 'laptop' | 'macbook'
+  final Color bgFrom;
+  final Color bgTo;
+  final String bgDirection; // 'diagonal' | 'vertical' | 'horizontal'
 
   const ThreeDeviceView({
     super.key,
@@ -90,6 +112,10 @@ class ThreeDeviceView extends StatefulWidget {
     this.screenImagePath,
     this.phoneColor = const Color(0xFF1C212B),
     this.mode = 'spin3d',
+    this.model = 'samsung',
+    required this.bgFrom,
+    required this.bgTo,
+    required this.bgDirection,
   });
 
   @override
@@ -115,7 +141,7 @@ class _ThreeDeviceViewState extends State<ThreeDeviceView> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageFinished: (_) async {
-            widget.controller._attach(_webController);
+            await widget.controller._attach(_webController);
             _loaded = true;
             await _syncProps();
           },
@@ -128,8 +154,16 @@ class _ThreeDeviceViewState extends State<ThreeDeviceView> {
     if (!_loaded) return;
     await widget.controller.setPhoneColor(widget.phoneColor);
     await widget.controller.setMode(widget.mode);
+    await widget.controller.setModel(widget.model);
+    await _syncBackground();
     await widget.controller.setScreenImageFile(widget.screenImagePath);
   }
+
+  Future<void> _syncBackground() => widget.controller.setBackground(
+        widget.bgFrom,
+        widget.bgTo,
+        widget.bgDirection,
+      );
 
   @override
   void didUpdateWidget(covariant ThreeDeviceView oldWidget) {
@@ -137,8 +171,16 @@ class _ThreeDeviceViewState extends State<ThreeDeviceView> {
     if (oldWidget.phoneColor != widget.phoneColor) {
       widget.controller.setPhoneColor(widget.phoneColor);
     }
+    if (oldWidget.model != widget.model) {
+      widget.controller.setModel(widget.model);
+    }
     if (oldWidget.mode != widget.mode) {
       widget.controller.setMode(widget.mode);
+    }
+    if (oldWidget.bgFrom != widget.bgFrom ||
+        oldWidget.bgTo != widget.bgTo ||
+        oldWidget.bgDirection != widget.bgDirection) {
+      _syncBackground();
     }
     if (oldWidget.screenImagePath != widget.screenImagePath) {
       widget.controller.setScreenImageFile(widget.screenImagePath);
