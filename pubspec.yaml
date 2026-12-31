@@ -1,0 +1,28 @@
+name: promo_video_studio
+description: Aplikasi Flutter 100% offline pembuat video promosi aplikasi & web dengan mockup HP & Desktop, animasi, gradasi, dan export MP4 Full HD 1080p 60fps.
+publish_to: 'none'
+version: 1.2.0+3
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  image_picker: ^1.1.2
+  flutter_colorpicker: ^1.1.0
+  ffmpeg_kit_flutter_new: ^1.1.0
+  path_provider: ^2.1.5
+  shared_preferences: ^2.3.5
+  wakelock_plus: ^1.2.10
+  share_plus: ^10.1.4
+  gal: ^2.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
