@@ -28,6 +28,12 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Ensure Android project exists
+        run: |
+          if [ ! -f android/app/src/main/AndroidManifest.xml ]; then
+            flutter create . --platforms=android
+          fi
+
       - name: Generate App Icon
         run: dart run flutter_launcher_icons
 
