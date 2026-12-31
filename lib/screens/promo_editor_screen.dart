@@ -45,6 +45,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   bool _playAllScenes = true;
   bool _useThreeDMode = false;
   String _threeDAnimMode = 'spin3d'; // 'spin3d' | 'heroTilt'
+  String _threeDModel = 'samsung'; // 'samsung' | 'iphone' | 'laptop' | 'macbook'
   bool _isExporting = false;
   bool _isSpeaking = false;
   double _exportProgress = 0.0;
@@ -406,7 +407,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     if (!_threeController.isReady) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Tunggu sebentar, engine 3D sedang dimuat...'),
+          content: Text('Engine 3D belum siap. Cek koneksi internet, lalu matikan dan nyalakan lagi mode 3D.'),
         ),
       );
       return;
@@ -587,6 +588,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         MockupType.pixelModern => 'Pixel / Android',
         MockupType.clayMatte => 'Clay Matte',
         MockupType.glassMinimal => 'Glass Minimal',
+        MockupType.laptop => 'Laptop',
+        MockupType.macbook => 'MacBook',
       };
 
   String _mockupAnimLabel(MockupAnimation anim) => switch (anim) {
@@ -669,6 +672,12 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                               screenImagePath: _activeScene.localImagePath,
                               phoneColor: _config.deviceColor,
                               mode: _threeDAnimMode,
+                              model: _threeDModel,
+                              bgFrom: _config.bgColor,
+                              bgTo: _config.bgType == BgType.solid
+                                  ? _config.bgColor
+                                  : _config.bgColorEnd,
+                              bgDirection: _config.bgDirection.name,
                             ),
                           )
                         : RepaintBoundary(
@@ -1127,6 +1136,31 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             spacing: 8,
             children: [
               ChoiceChip(
+                label: const Text('Galaxy S26'),
+                selected: _threeDModel == 'samsung',
+                onSelected: (_) => setState(() => _threeDModel = 'samsung'),
+              ),
+              ChoiceChip(
+                label: const Text('iPhone Pro'),
+                selected: _threeDModel == 'iphone',
+                onSelected: (_) => setState(() => _threeDModel = 'iphone'),
+              ),
+              ChoiceChip(
+                label: const Text('Laptop'),
+                selected: _threeDModel == 'laptop',
+                onSelected: (_) => setState(() => _threeDModel = 'laptop'),
+              ),
+              ChoiceChip(
+                label: const Text('MacBook'),
+                selected: _threeDModel == 'macbook',
+                onSelected: (_) => setState(() => _threeDModel = 'macbook'),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              ChoiceChip(
                 label: const Text('3D Spin (Belakang → Depan)'),
                 selected: _threeDAnimMode == 'spin3d',
                 onSelected: (_) =>
@@ -1143,7 +1177,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           const Divider(height: 24),
         ],
         const Text(
-          'Model Mockup HP (Mode 2D/2.5D)',
+          'Model Mockup (Mode 2D/2.5D)',
           style: TextStyle(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
@@ -1633,6 +1667,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             ),
           );
 
+    if (_config.mockupType == MockupType.laptop ||
+        _config.mockupType == MockupType.macbook) {
+      return _buildLaptopMockup(scene);
+    }
+
     return AspectRatio(
       aspectRatio: 9 / 19.5,
       child: LayoutBuilder(
@@ -1647,6 +1686,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             MockupType.pixelModern => (0.038, 0.12, true),
             MockupType.clayMatte => (0.055, 0.15, false),
             MockupType.glassMinimal => (0.018, 0.13, false),
+            // Laptop & MacBook digambar di _buildLaptopMockup
+            MockupType.laptop || MockupType.macbook => (0.0, 0.0, false),
           };
 
           final borderWidth = pw * borderFactor;
@@ -1755,6 +1796,111 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                           ),
                         ),
                     ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildLaptopMockup(PromoScene scene) {
+    final isMac = _config.mockupType == MockupType.macbook;
+    final frameColor = _config.deviceColor;
+    final baseColor = Color.lerp(frameColor, Colors.white, isMac ? 0.45 : 0.15)!;
+    final hasImage = scene.localImagePath != null &&
+        File(scene.localImagePath!).existsSync();
+
+    // Lebar total : tinggi (layar 16:10 + alas)
+    return AspectRatio(
+      aspectRatio: 1.72,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final w = constraints.maxWidth;
+          final h = constraints.maxHeight;
+          final lidWidth = w * 0.86;
+          final baseHeight = h * (isMac ? 0.055 : 0.075);
+          final bezel = w * (isMac ? 0.012 : 0.018);
+          final chin = isMac ? bezel : bezel * 2.4;
+          final lidRadius = Radius.circular(w * (isMac ? 0.028 : 0.014));
+
+          return Column(
+            children: [
+              Container(
+                width: lidWidth,
+                height: h - baseHeight,
+                padding: EdgeInsets.fromLTRB(bezel, bezel, bezel, chin),
+                decoration: BoxDecoration(
+                  color: isMac ? Colors.black : frameColor,
+                  borderRadius: BorderRadius.vertical(top: lidRadius),
+                  border: Border.all(color: baseColor, width: w * 0.003),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      blurRadius: w * 0.08,
+                      offset: Offset(0, w * 0.03),
+                    ),
+                  ],
+                ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Container(
+                      color: hasImage ? Colors.black : Colors.grey.shade900,
+                      child: hasImage
+                          ? Image.file(
+                              File(scene.localImagePath!),
+                              fit: BoxFit.contain,
+                            )
+                          : const Icon(
+                              Icons.laptop_rounded,
+                              color: Colors.white54,
+                              size: 32,
+                            ),
+                    ),
+                    Align(
+                      alignment: Alignment.topCenter,
+                      child: Container(
+                        width: isMac ? w * 0.11 : w * 0.012,
+                        height: isMac ? w * 0.022 : w * 0.012,
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          borderRadius: BorderRadius.vertical(
+                            top: Radius.circular(isMac ? 0 : w * 0.006),
+                            bottom: Radius.circular(w * 0.008),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                width: w,
+                height: baseHeight,
+                alignment: Alignment.topCenter,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [baseColor, Color.lerp(baseColor, Colors.black, 0.45)!],
+                  ),
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(w * 0.004),
+                    bottom: Radius.circular(w * (isMac ? 0.03 : 0.012)),
+                  ),
+                ),
+                // Cekungan pembuka layar
+                child: Container(
+                  width: w * (isMac ? 0.14 : 0.22),
+                  height: baseHeight * 0.35,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.vertical(
+                      bottom: Radius.circular(w * 0.012),
+                    ),
                   ),
                 ),
               ),
