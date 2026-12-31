@@ -1,5 +1,5 @@
 name: promo_video_studio
-description: Aplikasi pembuat video promo aplikasi dengan mockup HP, multi-scene, dan auto voiceover.
+description: Aplikasi pembuat video promo aplikasi dengan mockup HP 3D, multi-scene, dan auto voiceover.
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -19,6 +19,7 @@ dependencies:
   share_plus: ^10.1.4
   shared_preferences: ^2.3.5
   wakelock_plus: ^1.2.10
+  webview_flutter: ^4.10.0
 
 dev_dependencies:
   flutter_test:
@@ -31,6 +32,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/app_icon.png
+    - assets/three_mockup.html
 
 flutter_launcher_icons:
   android: true
