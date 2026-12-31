@@ -37,12 +37,10 @@ class VideoExportService {
         controller.stop();
       }
 
-      // 1. Capture frame PNG per langkah animasi
       for (int i = 0; i < totalFrames; i++) {
         final double t = totalFrames == 1 ? 0.0 : i / (totalFrames - 1);
         controller.value = t;
 
-        // Tunggu 1 frame render selesai
         await WidgetsBinding.instance.endOfFrame;
 
         final boundary = boundaryKey.currentContext?.findRenderObject()
@@ -51,8 +49,8 @@ class VideoExportService {
           throw Exception('Canvas preview tidak ditemukan saat proses capture.');
         }
 
-        final double pixelRatio = (targetWidth / boundary.size.width)
-            .clamp(1.0, 6.0);
+        final double pixelRatio =
+            (targetWidth / boundary.size.width).clamp(1.0, 6.0);
 
         final ui.Image image = await boundary.toImage(pixelRatio: pixelRatio);
         final byteData =
@@ -74,7 +72,6 @@ class VideoExportService {
         );
       }
 
-      // 2. Encode seluruh PNG menjadi MP4 Full HD H.264
       onProgress(0.85, 'Menggabungkan frame menjadi MP4 Full HD...');
 
       final command = [
