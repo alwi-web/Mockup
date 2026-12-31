@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -57,35 +58,45 @@ class ThreeDeviceController {
     await _web!.runJavaScript("window.setModel && window.setModel('$model');");
   }
 
-  Future<void> setMode(String mode) async {
+  Future<void> setScene(Map<String, dynamic> data) async {
     if (!_ready || _web == null) return;
-    await _web!.runJavaScript("window.setMode && window.setMode('$mode');");
+    await _web!.runJavaScript('window.setScene(${jsonEncode(data)});');
   }
 
-  Future<void> setScreenImageFile(String? path) async {
+  /// Memuat screenshot (kunci = path file) dan menunggu sampai siap dirender
+  Future<void> loadImage(String? path) async {
     if (!_ready || _web == null || path == null || path.isEmpty) return;
     final file = File(path);
     if (!file.existsSync()) return;
+    final key = jsonEncode(path);
+    Future<bool> isReady() async =>
+        (await _web!.runJavaScriptReturningResult('window.isImageReady($key)'))
+            .toString() ==
+        'true';
+    if (await isReady()) return;
 
     final bytes = await file.readAsBytes();
-    final lower = path.toLowerCase();
-    final mime = lower.endsWith('.png') ? 'image/png' : 'image/jpeg';
-    final dataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
+    final mime = path.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
     await _web!.runJavaScript(
-      "window.setScreenImage && window.setScreenImage('$dataUrl');",
+      "window.loadImage($key, 'data:$mime;base64,${base64Encode(bytes)}');",
     );
+    for (var i = 0; i < 100; i++) {
+      if (await isReady()) return;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    throw Exception('Gagal memuat screenshot: $path');
   }
 
   /// Menangkap 1 frame 3D di waktu t (0.0 .. 1.0) menjadi bytes PNG
-  Future<Uint8List> captureFrame(double t) async {
+  Future<Uint8List> captureFrame(double t, int width, int height) async {
     if (!_ready || _web == null) {
       throw Exception('Engine 3D belum siap.');
     }
     _pendingFrame = Completer<Uint8List>();
     final clamped = t.clamp(0.0, 1.0).toStringAsFixed(4);
-    await _web!.runJavaScript('window.captureFrame && window.captureFrame($clamped);');
+    await _web!.runJavaScript('window.captureFrame($clamped, $width, $height);');
     return _pendingFrame!.future.timeout(
-      const Duration(seconds: 5),
+      const Duration(seconds: 20),
       onTimeout: () => throw Exception('Timeout menangkap frame 3D pada t=$clamped'),
     );
   }
@@ -98,9 +109,8 @@ class ThreeDeviceController {
 
 class ThreeDeviceView extends StatefulWidget {
   final ThreeDeviceController controller;
-  final String? screenImagePath;
+  final Map<String, dynamic> sceneData;
   final Color phoneColor;
-  final String mode; // 'spin3d' | 'heroTilt'
   final String model; // 'samsung' | 'iphone' | 'laptop' | 'macbook'
   final Color bgFrom;
   final Color bgTo;
@@ -109,9 +119,8 @@ class ThreeDeviceView extends StatefulWidget {
   const ThreeDeviceView({
     super.key,
     required this.controller,
-    this.screenImagePath,
+    required this.sceneData,
     this.phoneColor = const Color(0xFF1C212B),
-    this.mode = 'spin3d',
     this.model = 'samsung',
     required this.bgFrom,
     required this.bgTo,
@@ -153,10 +162,14 @@ class _ThreeDeviceViewState extends State<ThreeDeviceView> {
   Future<void> _syncProps() async {
     if (!_loaded) return;
     await widget.controller.setPhoneColor(widget.phoneColor);
-    await widget.controller.setMode(widget.mode);
     await widget.controller.setModel(widget.model);
     await _syncBackground();
-    await widget.controller.setScreenImageFile(widget.screenImagePath);
+    await _syncScene();
+  }
+
+  Future<void> _syncScene() async {
+    await widget.controller.setScene(widget.sceneData);
+    await widget.controller.loadImage(widget.sceneData['imageKey'] as String?);
   }
 
   Future<void> _syncBackground() => widget.controller.setBackground(
@@ -174,16 +187,13 @@ class _ThreeDeviceViewState extends State<ThreeDeviceView> {
     if (oldWidget.model != widget.model) {
       widget.controller.setModel(widget.model);
     }
-    if (oldWidget.mode != widget.mode) {
-      widget.controller.setMode(widget.mode);
-    }
     if (oldWidget.bgFrom != widget.bgFrom ||
         oldWidget.bgTo != widget.bgTo ||
         oldWidget.bgDirection != widget.bgDirection) {
       _syncBackground();
     }
-    if (oldWidget.screenImagePath != widget.screenImagePath) {
-      widget.controller.setScreenImageFile(widget.screenImagePath);
+    if (!mapEquals(oldWidget.sceneData, widget.sceneData)) {
+      _syncScene();
     }
   }
 
