@@ -222,11 +222,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   }
 
   String _mockupLabel(MockupType type) => switch (type) {
-        MockupType.iphonePro => 'iPhone Pro',
-        MockupType.androidModern => 'Android Modern',
-        MockupType.minimal => 'Minimal',
-        MockupType.macbookPro => 'MacBook Pro',
-        MockupType.desktopBrowser => 'Browser Desktop',
+        MockupType.iphonePro => 'iPhone 16 Pro',
+        MockupType.galaxyUltra => 'Galaxy S25 Ultra',
+        MockupType.pixelModern => 'Pixel / Android',
+        MockupType.clayMatte => 'Clay Matte',
+        MockupType.glassMinimal => 'Glass Minimal',
       };
 
   String _mockupAnimLabel(MockupAnimation anim) => switch (anim) {
@@ -275,7 +275,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       ),
       body: Column(
         children: [
-          // Area Live Preview
           Expanded(
             flex: 5,
             child: Container(
@@ -292,8 +291,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
               ),
             ),
           ),
-
-          // Area Kontrol Editor
           Expanded(
             flex: 6,
             child: ListView(
@@ -329,7 +326,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                         : 'Ganti Screenshot',
                   ),
                 ),
-
                 const SizedBox(height: 16),
                 Row(
                   children: [
@@ -339,7 +335,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                     ),
                     const SizedBox(width: 8),
                     ChoiceChip(
-                      label: const Text('9:16 (HP)'),
+                      label: const Text('9:16 (Vertikal)'),
                       selected: !_isLandscape,
                       onSelected: (_) => _updateConfig(
                         _config.copyWith(
@@ -349,7 +345,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                     ),
                     const SizedBox(width: 8),
                     ChoiceChip(
-                      label: const Text('16:9 (Desktop)'),
+                      label: const Text('16:9 (Landscape)'),
                       selected: _isLandscape,
                       onSelected: (_) => _updateConfig(
                         _config.copyWith(
@@ -360,6 +356,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                   ],
                 ),
                 const SizedBox(height: 10),
+                const Text(
+                  'Mockup HP:',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
@@ -367,22 +368,12 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                     return ChoiceChip(
                       label: Text(_mockupLabel(type)),
                       selected: _config.mockupType == type,
-                      onSelected: (_) {
-                        final autoDesktop = type == MockupType.macbookPro ||
-                            type == MockupType.desktopBrowser;
-                        _updateConfig(
-                          _config.copyWith(
-                            mockupType: type,
-                            aspectRatio: autoDesktop
-                                ? VideoAspectRatio.landscape16x9
-                                : VideoAspectRatio.portrait9x16,
-                          ),
-                        );
-                      },
+                      onSelected: (_) => _updateConfig(
+                        _config.copyWith(mockupType: type),
+                      ),
                     );
                   }).toList(),
                 ),
-
                 const SizedBox(height: 16),
                 DropdownButtonFormField<MockupAnimation>(
                   initialValue: _config.mockupAnimation,
@@ -425,7 +416,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                     }
                   },
                 ),
-
                 const SizedBox(height: 16),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -479,10 +469,10 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                         ),
                       ),
                     _colorChip(
-                      label: 'Frame Device',
+                      label: 'Frame HP',
                       color: _config.deviceColor,
                       onTap: () => _pickColor(
-                        title: 'Pilih Warna Frame',
+                        title: 'Pilih Warna Frame HP',
                         current: _config.deviceColor,
                         onSelected: (c) => _updateConfig(
                           _config.copyWith(deviceColor: c),
@@ -502,7 +492,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                     ),
                   ],
                 ),
-
                 const SizedBox(height: 16),
                 Row(
                   children: [
@@ -723,134 +712,129 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             color: Colors.grey.shade900,
             alignment: Alignment.center,
             child: const Icon(
-              Icons.image_outlined,
+              Icons.phone_android_rounded,
               color: Colors.white54,
               size: 40,
             ),
           );
 
-    if (_config.mockupType == MockupType.macbookPro) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
+    final (double borderWidth, double outerRadius, bool showButtons) =
+        switch (_config.mockupType) {
+      MockupType.iphonePro => (6.0, 28.0, true),
+      MockupType.galaxyUltra => (5.0, 10.0, true),
+      MockupType.pixelModern => (6.0, 22.0, true),
+      MockupType.clayMatte => (8.0, 26.0, false),
+      MockupType.glassMinimal => (2.5, 22.0, false),
+    };
+
+    final innerRadius = math.max(4.0, outerRadius - borderWidth);
+    final isGlass = _config.mockupType == MockupType.glassMinimal;
+
+    return AspectRatio(
+      aspectRatio: 9 / 19.5,
+      child: Stack(
+        clipBehavior: Clip.none,
         children: [
-          Flexible(
-            child: AspectRatio(
-              aspectRatio: 16 / 10,
+          if (showButtons) ...[
+            Positioned(
+              left: -2.5,
+              top: 52,
               child: Container(
-                padding: const EdgeInsets.all(6),
+                width: 2.5,
+                height: 20,
                 decoration: BoxDecoration(
-                  color: frameColor,
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(10),
-                  ),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: Stack(
-                    children: [
-                      screenContent,
-                      Align(
-                        alignment: Alignment.topCenter,
-                        child: Container(
-                          width: 34,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            color: frameColor,
-                            borderRadius: const BorderRadius.vertical(
-                              bottom: Radius.circular(4),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                  color: frameColor.withValues(alpha: 0.85),
+                  borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(2),
                   ),
                 ),
               ),
             ),
-          ),
+            Positioned(
+              left: -2.5,
+              top: 78,
+              child: Container(
+                width: 2.5,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: frameColor.withValues(alpha: 0.85),
+                  borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(2),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: -2.5,
+              top: 64,
+              child: Container(
+                width: 2.5,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: frameColor.withValues(alpha: 0.85),
+                  borderRadius: const BorderRadius.horizontal(
+                    right: Radius.circular(2),
+                  ),
+                ),
+              ),
+            ),
+          ],
           Container(
-            height: 8,
-            width: 240,
+            padding: EdgeInsets.all(borderWidth),
             decoration: BoxDecoration(
-              color: frameColor.withValues(alpha: 0.9),
-              borderRadius: const BorderRadius.vertical(
-                bottom: Radius.circular(6),
+              color: isGlass ? frameColor.withValues(alpha: 0.45) : frameColor,
+              borderRadius: BorderRadius.circular(outerRadius),
+              border: isGlass
+                  ? Border.all(
+                      color: Colors.white.withValues(alpha: 0.35),
+                      width: 1.2,
+                    )
+                  : null,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  blurRadius: 24,
+                  offset: const Offset(0, 12),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(innerRadius),
+              child: Stack(
+                children: [
+                  screenContent,
+                  if (_config.mockupType == MockupType.iphonePro)
+                    Align(
+                      alignment: Alignment.topCenter,
+                      child: Container(
+                        margin: const EdgeInsets.only(top: 7),
+                        width: 46,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                  if (_config.mockupType == MockupType.galaxyUltra ||
+                      _config.mockupType == MockupType.pixelModern)
+                    Align(
+                      alignment: Alignment.topCenter,
+                      child: Container(
+                        margin: const EdgeInsets.only(top: 7),
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          color: Colors.black,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
         ],
-      );
-    }
-
-    if (_config.mockupType == MockupType.desktopBrowser) {
-      return AspectRatio(
-        aspectRatio: 16 / 10,
-        child: Container(
-          decoration: BoxDecoration(
-            color: frameColor,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Column(
-            children: [
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                child: Row(
-                  children: [
-                    CircleAvatar(radius: 4, backgroundColor: Colors.redAccent),
-                    SizedBox(width: 5),
-                    CircleAvatar(radius: 4, backgroundColor: Colors.amber),
-                    SizedBox(width: 5),
-                    CircleAvatar(radius: 4, backgroundColor: Colors.green),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.vertical(
-                    bottom: Radius.circular(10),
-                  ),
-                  child: screenContent,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final double borderWidth = _config.mockupType == MockupType.minimal ? 3 : 6;
-    final double radius =
-        _config.mockupType == MockupType.androidModern ? 18 : 26;
-
-    return AspectRatio(
-      aspectRatio: 9 / 19.5,
-      child: Container(
-        padding: EdgeInsets.all(borderWidth),
-        decoration: BoxDecoration(
-          color: frameColor,
-          borderRadius: BorderRadius.circular(radius),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(radius - borderWidth),
-          child: Stack(
-            children: [
-              screenContent,
-              if (_config.mockupType == MockupType.iphonePro)
-                Align(
-                  alignment: Alignment.topCenter,
-                  child: Container(
-                    margin: const EdgeInsets.only(top: 6),
-                    width: 44,
-                    height: 11,
-                    decoration: BoxDecoration(
-                      color: frameColor,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
       ),
     );
   }
