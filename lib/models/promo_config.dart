@@ -90,6 +90,8 @@ class PromoScene {
   final TextExit textExit;
   final String extraImage1; // '' = tanpa HP tambahan
   final String extraImage2;
+  final double deviceSize; // 1.0 = ukuran normal
+  final double textSize;
   final int? bgStart;
   final int? bgEnd;
   final BgDirection? bgDir;
@@ -121,6 +123,8 @@ class PromoScene {
     this.textExit = TextExit.none,
     this.extraImage1 = '',
     this.extraImage2 = '',
+    this.deviceSize = 1.0,
+    this.textSize = 1.0,
     this.bgStart,
     this.bgEnd,
     this.bgDir,
@@ -164,6 +168,8 @@ class PromoScene {
     TextExit? textExit,
     String? extraImage1,
     String? extraImage2,
+    double? deviceSize,
+    double? textSize,
     int? bgStart,
     int? bgEnd,
     BgDirection? bgDir,
@@ -196,6 +202,8 @@ class PromoScene {
       textExit: textExit ?? this.textExit,
       extraImage1: extraImage1 ?? this.extraImage1,
       extraImage2: extraImage2 ?? this.extraImage2,
+      deviceSize: deviceSize ?? this.deviceSize,
+      textSize: textSize ?? this.textSize,
       bgStart: bgStart ?? this.bgStart,
       bgEnd: bgEnd ?? this.bgEnd,
       bgDir: bgDir ?? this.bgDir,
@@ -229,6 +237,8 @@ class PromoScene {
         'textExit': textExit.name,
         'extraImage1': extraImage1,
         'extraImage2': extraImage2,
+        'deviceSize': deviceSize,
+        'textSize': textSize,
         'bgStart': bgStart,
         'bgEnd': bgEnd,
         'bgDir': bgDir?.name,
@@ -294,6 +304,8 @@ class PromoScene {
           TextExit.values, map['textExit'] as String?, TextExit.none),
       extraImage1: (map['extraImage1'] as String?) ?? '',
       extraImage2: (map['extraImage2'] as String?) ?? '',
+      deviceSize: ((map['deviceSize'] as num?) ?? 1.0).toDouble(),
+      textSize: ((map['textSize'] as num?) ?? 1.0).toDouble(),
       bgStart: map['bgStart'] as int?,
       bgEnd: map['bgEnd'] as int?,
       bgDir: map['bgDir'] == null

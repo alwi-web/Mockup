@@ -653,6 +653,8 @@
         const side = hasText && sceneData.layout !== 'textTop';
         device.scale.setScalar(Math.min(1, (visibleWidth * (side ? 0.38 : 0.82)) / zoom / LID_W));
       }
+      device.scale.multiplyScalar(sceneData.deviceSize || 1); // ukuran pilihan pengguna
+
       // Bayangan hanya untuk bidikan seluruh badan perangkat
       shadow.visible = !shot || sceneData.motion === 'showroom';
       shadow.position.set(device.position.x, device === phone ? -1.55 : -1.0, -0.6);
@@ -685,7 +687,7 @@
       }
       const enter = 1 - Math.pow(1 - Math.min(t / 0.25, 1), 3);
       const top = d.layout === 'textTop';
-      const size = w * (w > h ? 0.048 : 0.072);
+      const size = w * (w > h ? 0.048 : 0.072) * (d.textSize || 1);
       const subSize = size * 0.52;
       const maxW = w * (top ? 0.86 : 0.43);
       const x = top ? w / 2 : d.layout === 'textRight' ? w * 0.95 : w * 0.05;

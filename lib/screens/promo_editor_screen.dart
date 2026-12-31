@@ -674,6 +674,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       'font': scene.fontFamily,
       'textFx': scene.textEffect.name,
       'textExit': scene.textExit.name,
+      'deviceSize': scene.deviceSize,
+      'textSize': scene.textSize,
       'extra1': scene.extraImage1,
       'extra2': scene.extraImage2,
       'logo': _config.logoFor(index),
@@ -1316,6 +1318,48 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 onPressed: () => _updateActiveScene(
                     scene.copyWith(extraImage1: '', extraImage2: '')),
               ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Text('Ukuran Mockup: ${(scene.deviceSize * 100).round()}%',
+            style:
+                const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        Slider(
+          value: scene.deviceSize.clamp(0.5, 1.5),
+          min: 0.5,
+          max: 1.5,
+          divisions: 20,
+          onChanged: (v) =>
+              _updateActiveScene(scene.copyWith(deviceSize: v)),
+        ),
+        Text('Ukuran Tulisan: ${(scene.textSize * 100).round()}%',
+            style:
+                const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        Slider(
+          value: scene.textSize.clamp(0.5, 1.8),
+          min: 0.5,
+          max: 1.8,
+          divisions: 26,
+          onChanged: (v) => _updateActiveScene(scene.copyWith(textSize: v)),
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton(
+              onPressed: () => _updateActiveScene(
+                  scene.copyWith(deviceSize: 1.0, textSize: 1.0)),
+              child: const Text('Ukuran normal'),
+            ),
+            TextButton(
+              onPressed: () => _updateConfig(_config.copyWith(scenes: [
+                for (final s in _config.scenes)
+                  s.copyWith(
+                    deviceSize: scene.deviceSize,
+                    textSize: scene.textSize,
+                  ),
+              ])),
+              child: const Text('Samakan ukuran ke semua scene'),
+            ),
           ],
         ),
         const SizedBox(height: 14),
@@ -2369,8 +2413,10 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     final double headlineFactor = _isLandscape
         ? 0.052
         : (isSideBySide ? 0.062 : 0.072);
-    final headlineSize = (canvasWidth * headlineFactor).clamp(10.0, 84.0);
-    final subheadlineSize = (headlineSize * 0.50).clamp(6.5, 42.0);
+    final baseSize = (canvasWidth * headlineFactor).clamp(10.0, 84.0);
+    final headlineSize = baseSize * scene.textSize;
+    final subheadlineSize =
+        (baseSize * 0.50).clamp(6.5, 42.0) * scene.textSize;
     final crossAlign = switch (align) {
       TextAlign.left => CrossAxisAlignment.start,
       TextAlign.right => CrossAxisAlignment.end,
@@ -2534,7 +2580,10 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           offset: Offset(0, offsetY),
           child: Transform.scale(
             scale: scale,
-            child: _buildDevices(scene),
+            child: Transform.scale(
+              scale: scene.deviceSize,
+              child: _buildDevices(scene),
+            ),
           ),
         ),
       ),
