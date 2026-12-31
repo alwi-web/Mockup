@@ -3,10 +3,10 @@ import 'package:flutter/material.dart';
 
 enum MockupType {
   iphonePro,
-  androidModern,
-  minimal,
-  macbookPro,
-  desktopBrowser,
+  galaxyUltra,
+  pixelModern,
+  clayMatte,
+  glassMinimal,
 }
 
 enum VideoAspectRatio { portrait9x16, landscape16x9 }
@@ -34,7 +34,7 @@ class PromoConfig {
 
   const PromoConfig({
     this.headline = 'Kelola Bisnismu Lebih Cepat',
-    this.subheadline = 'Praktis langsung dari HP & Desktop',
+    this.subheadline = 'Praktis langsung dari HP kamu',
     this.localImagePath,
     this.aspectRatio = VideoAspectRatio.portrait9x16,
     this.mockupType = MockupType.iphonePro,
@@ -49,10 +49,6 @@ class PromoConfig {
     this.durationMs = 4000,
     this.fps = 60,
   });
-
-  bool get isDesktopMockup =>
-      mockupType == MockupType.macbookPro ||
-      mockupType == MockupType.desktopBrowser;
 
   double get numericAspectRatio =>
       aspectRatio == VideoAspectRatio.portrait9x16 ? (9 / 16) : (16 / 9);
@@ -148,7 +144,8 @@ class PromoConfig {
 
     return PromoConfig(
       headline: (map['headline'] as String?) ?? 'Kelola Bisnismu Lebih Cepat',
-      subheadline: (map['subheadline'] as String?) ?? 'Praktis langsung dari HP & Desktop',
+      subheadline:
+          (map['subheadline'] as String?) ?? 'Praktis langsung dari HP kamu',
       localImagePath: map['localImagePath'] as String?,
       aspectRatio: enumByName(
         VideoAspectRatio.values,
