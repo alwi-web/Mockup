@@ -38,7 +38,10 @@ const List<(String, int, int)> bgPresets = [
 ];
 enum SceneLayout { autoAlternate, textLeft, textRight, textTop }
 
-enum Motion3D { spin, tilt, flip, zoom, rise, float, none }
+enum Motion3D {
+  spin, tilt, flip, zoom, rise, float, none,
+  closeup, topDown, isometric, showroom, backReveal, edgeSweep, openLid,
+}
 enum Effect3D { none, particles, confetti, rings, neon }
 
 class PromoScene {

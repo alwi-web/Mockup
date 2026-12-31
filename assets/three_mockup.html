@@ -38,19 +38,41 @@
     document.body.appendChild(renderer.domElement);
 
     // Pencahayaan Studio
-    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.25));
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.6);
     keyLight.position.set(3.5, 4.5, 5);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x88ccff, 1.4);
+    const rimLight = new THREE.DirectionalLight(0xdde6ff, 1.0);
     rimLight.position.set(-4, 2, -3);
     scene.add(rimLight);
 
-    const bottomFill = new THREE.DirectionalLight(0xffe0c2, 0.8);
+    const bottomFill = new THREE.DirectionalLight(0xffe0c2, 0.35);
     bottomFill.position.set(0, -4, 3);
     scene.add(bottomFill);
+
+    // Pantulan studio: ruangan gelap berisi beberapa softbox, dipakai sebagai environment map
+    (function studioEnvironment() {
+      const room = new THREE.Scene();
+      room.background = new THREE.Color(0x202024);
+      const box = (w, h, x, y, z, power) => {
+        const m = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(power, power, power), side: THREE.DoubleSide })
+        );
+        m.position.set(x, y, z);
+        m.lookAt(0, 0, 0);
+        room.add(m);
+      };
+      box(6, 3, 0, 6, 1, 4);      // lampu atas
+      box(1.2, 7, -6, 1, 2, 3);   // strip kiri
+      box(1.2, 7, 6, 1, -1, 2);   // strip kanan
+      box(5, 1.5, 0, 0, 7, 0.6);  // isian depan
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmrem.fromScene(room, 0.04).texture;
+      pmrem.dispose();
+    })();
 
     // Helper bentuk rounded rectangle
     function roundedRectShape(w, h, r) {
@@ -93,14 +115,15 @@
     const bodyMat = new THREE.MeshStandardMaterial({
       color: 0x1c212b,
       metalness: 0.85,
-      roughness: 0.22,
+      roughness: 0.28,
+      envMapIntensity: 2.2,
     });
     const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
     phone.add(bodyMesh);
 
     // 2. Layar Depan (Screen Texture)
-    const screenW = phoneW - 0.11;
-    const screenH = phoneH - 0.11;
+    const screenW = phoneW - 0.09;
+    const screenH = phoneH - 0.09;
     // Tanpa pencahayaan & tone mapping agar screenshot tetap tajam dan warnanya asli
     const screenMat = new THREE.MeshBasicMaterial({ color: 0x111827, toneMapped: false });
     const screenGeo = new THREE.ShapeGeometry(
@@ -120,6 +143,34 @@
     screenMesh.position.z = phoneDepth / 2 + 0.027;
     phone.add(screenMesh);
 
+    // Kaca depan hitam: menyisakan bingkai logam tipis di tepi
+    const glassFront = new THREE.Mesh(
+      new THREE.ShapeGeometry(roundedRectShape(phoneW - 0.025, phoneH - 0.025, cornerR - 0.012), 24),
+      new THREE.MeshBasicMaterial({ color: 0x030304 })
+    );
+    glassFront.position.z = phoneDepth / 2 + 0.0262;
+    phone.add(glassFront);
+    const antennaMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, metalness: 0.3, roughness: 0.6 });
+    for (const x of [-1, 1]) {
+      for (const y of [-1.2, 1.2]) {
+        const line = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.035, phoneDepth * 0.9), antennaMat);
+        line.position.set(x * (phoneW / 2 + 0.0245), y, 0);
+        phone.add(line);
+      }
+    }
+    // Lubang speaker & port di sisi bawah
+    const holeMat = new THREE.MeshBasicMaterial({ color: 0x050505 });
+    const port = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.008, 0.055), holeMat);
+    port.position.set(0, -phoneH / 2 - 0.023, 0);
+    phone.add(port);
+    for (let i = 0; i < 6; i++) {
+      for (const side of [-1, 1]) {
+        const hole = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), holeMat);
+        hole.position.set(side * (0.22 + i * 0.065), -phoneH / 2 - 0.018, 0);
+        phone.add(hole);
+      }
+    }
+
     // 3. Kamera belakang & lubang kamera depan, satu grup per model
     const bumpMat = new THREE.MeshStandardMaterial({
       color: 0x13171f,
@@ -127,7 +178,7 @@
       roughness: 0.28,
     });
     const lensRingMat = new THREE.MeshStandardMaterial({
-      color: 0x3b4252,
+      color: 0x8b93a5,
       metalness: 0.95,
       roughness: 0.15,
     });
@@ -280,14 +331,44 @@
       inner.add(base);
 
       const top = -0.85 + 0.035 + 0.014;
-      for (let row = 0; row < 5; row++) {
-        for (let col = 0; col < 13; col++) {
-          const key = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.015, 0.14), keyMat);
-          key.position.set((col - 6) * 0.19, top, 0.22 + row * 0.18);
+      // Baris keyboard: lebar tombol berbeda seperti keyboard asli
+      const rows = [
+        { d: 0.085, keys: Array(14).fill(1) },
+        { d: 0.14, keys: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.5] },
+        { d: 0.14, keys: [1.5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
+        { d: 0.14, keys: [1.75, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.75] },
+        { d: 0.14, keys: [2.25, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.25] },
+        { d: 0.14, keys: [1, 1, 1, 1.25, 5, 1.25, 1, 1, 1, 1] },
+      ];
+      const boardW = 2.34;
+      const well = flat(boardW + 0.06, 0.95, 0.04, new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.8 }), 0, top - 0.006, 0.6);
+      well.rotation.x = -Math.PI / 2;
+      inner.add(well);
+      let z = 0.16;
+      for (const { d, keys } of rows) {
+        const unit = boardW / keys.reduce((a, b) => a + b, 0);
+        let x = -boardW / 2;
+        for (const k of keys) {
+          const key = new THREE.Mesh(new THREE.BoxGeometry(k * unit - 0.022, 0.016, d), keyMat);
+          key.position.set(x + (k * unit) / 2, top, z + d / 2);
           inner.add(key);
+          x += k * unit;
+        }
+        z += d + 0.022;
+      }
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 60; i++) {
+          const dot = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.004, 0.01), keyMat);
+          dot.position.set(side * (1.27 + (i % 4) * 0.022), top - 0.012, 0.2 + Math.floor(i / 4) * 0.052);
+          inner.add(dot);
         }
       }
-      const pad = flat(0.95, 0.56, 0.05, keyMat, 0, top, 1.45);
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, LID_W * 0.82, 16), keyMat);
+      hinge.rotation.z = Math.PI / 2;
+      hinge.position.set(0, -0.815, 0);
+      inner.add(hinge);
+      group.userData.lid = lid;
+      const pad = flat(1.15, 0.64, 0.05, new THREE.MeshStandardMaterial({ color: 0x6f747c, metalness: 0.6, roughness: 0.35 }), 0, top, 1.48);
       pad.rotation.x = -Math.PI / 2;
       inner.add(pad);
 
@@ -426,6 +507,32 @@
       }
     }
 
+    // Bayangan lembut di bawah perangkat
+    const shadowCanvas = document.createElement('canvas');
+    shadowCanvas.width = shadowCanvas.height = 256;
+    const sctx = shadowCanvas.getContext('2d');
+    const glow = sctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+    glow.addColorStop(0, 'rgba(0,0,0,0.55)');
+    glow.addColorStop(0.5, 'rgba(0,0,0,0.25)');
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    sctx.fillStyle = glow;
+    sctx.fillRect(0, 0, 256, 256);
+    const shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shadowCanvas), transparent: true, depthWrite: false })
+    );
+    scene.add(shadow);
+
+    // Bidikan sinematik: [rx, ry, rz, x, y, jarakKamera] dari awal ke akhir scene
+    const SHOTS = {
+      closeup: [[-0.32, 0.55, 0.12, 0, -0.9, 3.9], [-0.18, 0.3, 0.06, 0, -0.55, 3.5]],
+      topDown: [[-1.0, 0, 0, 0, -0.55, 4.2], [-0.72, 0, 0, 0, -0.25, 3.9]],
+      isometric: [[-0.95, 0.15, 0.85, 0.25, -0.2, 4.6], [-0.8, -0.1, 0.65, -0.2, 0, 4.3]],
+      showroom: [[0, -0.55, 0, 0, 0, 8.6], [0, 0.35, 0, 0, 0, 7.4]],
+      backReveal: [[0.05, Math.PI - 0.5, 0, 0, -0.8, 3.8], [0, Math.PI + 0.35, 0, 0, -0.6, 4.3]],
+      edgeSweep: [[0.1, -1.45, -0.45, 0.3, 0.2, 5.0], [0, -0.55, -0.2, 0, 0, 5.2]],
+    };
+
     // ---------- Gerak perangkat ----------
     function applyPose(t) {
       const tau = Math.PI * 2;
@@ -433,6 +540,18 @@
       device.rotation.set(0, 0, 0);
       device.position.set(0, 0, 0);
       camera.position.z = 6.0;
+      const lid = device.userData.lid;
+      if (lid) lid.rotation.x = -0.14;
+      const shot = SHOTS[sceneData.motion];
+      if (shot) {
+        const k = t * t * (3 - 2 * t);
+        const [rx, ry, rz, x, y, dist] = shot[0].map((v, i) => v + (shot[1][i] - v) * k);
+        // Laptop lebih lebar: sudutnya dibuat lebih lembut dan kamera lebih jauh
+        const soft = lid ? 0.45 : 1;
+        device.rotation.set(rx * soft, ry * (lid && sceneData.motion === 'backReveal' ? 1 : soft), rz * soft);
+        device.position.set(x * soft, y * soft, 0);
+        camera.position.z = lid ? dist + 1.2 : dist;
+      }
       switch (sceneData.motion) {
         case 'spin':
           device.rotation.y = Math.PI * (1 - ease) + Math.sin(t * tau) * 0.08;
@@ -453,6 +572,12 @@
         case 'rise':
           device.position.y = (1 - ease) * -3.5;
           device.rotation.x = (1 - ease) * -0.6;
+          break;
+        case 'openLid':
+          if (lid) lid.rotation.x = Math.PI / 2 - ease * (Math.PI / 2 + 0.14);
+          else device.rotation.x = (1 - ease) * -1.35;
+          device.rotation.y = (1 - ease) * 0.6;
+          camera.position.z = 6.6 - ease * 0.8;
           break;
         case 'float':
           device.position.y = Math.sin(t * tau) * 0.16;
@@ -481,6 +606,10 @@
         const side = hasText && sceneData.layout !== 'textTop';
         device.scale.setScalar(Math.min(1, (visibleWidth * (side ? 0.38 : 0.82)) / zoom / LID_W));
       }
+      // Bayangan hanya untuk bidikan seluruh badan perangkat
+      shadow.visible = !shot || sceneData.motion === 'showroom';
+      shadow.position.set(device.position.x, device === phone ? -1.55 : -1.0, -0.6);
+      shadow.scale.set((device === phone ? 2.6 : 4.4) * device.scale.x, 0.45 * device.scale.x, 1);
       applyEffect(t);
     }
 

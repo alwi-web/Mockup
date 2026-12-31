@@ -1553,6 +1553,22 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             ],
           ),
           const SizedBox(height: 6),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.light_mode_rounded),
+            label: const Text('Pakai latar studio (semua scene)'),
+            onPressed: () => _updateConfig(_config.copyWith(
+              bgType: BgType.gradient,
+              scenes: [
+                for (final s in _config.scenes)
+                  s.copyWith(
+                    bgStart: 0xFFB8B4AE,
+                    bgEnd: 0xFF4E4A46,
+                    bgDir: BgDirection.tengah,
+                  ),
+              ],
+            )),
+          ),
+          const SizedBox(height: 6),
           const Text('Gerak 3D (scene ini)',
               style: TextStyle(fontWeight: FontWeight.w600)),
           Wrap(
@@ -1562,7 +1578,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 ChoiceChip(
                   label: Text(const [
                     'Spin Belakang-Depan', 'Hero Tilt', 'Flip 360', 'Zoom In',
-                    'Naik', 'Melayang', 'Diam',
+                    'Naik', 'Melayang', 'Diam', 'Close-up', 'Tampak Atas',
+                    'Isometrik', 'Showroom', 'Kamera Belakang', 'Sapuan Samping',
+                    'Buka Layar',
                   ][m.index]),
                   selected: _activeScene.motion3d == m,
                   onSelected: (_) =>
