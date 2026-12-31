@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
 
     steps:
@@ -25,35 +25,20 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android platform files if missing
-        run: |
-          cp pubspec.yaml /tmp/pubspec.yaml.bak
-          if [ ! -d "android" ]; then
-            flutter create . --platforms=android --project-name promo_video_studio
-          fi
-          mv /tmp/pubspec.yaml.bak pubspec.yaml
-
-      - name: Ensure Android minSdk >= 24 (required by FFmpeg)
-        run: |
-          if [ -f "android/app/build.gradle.kts" ]; then
-            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/g' android/app/build.gradle.kts
-          elif [ -f "android/app/build.gradle" ]; then
-            sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/g' android/app/build.gradle
-            sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/g' android/app/build.gradle
-          fi
-
       - name: Install dependencies
-        run: |
-          rm -rf .dart_tool pubspec.lock
-          cat pubspec.yaml
-          flutter pub get
+        run: flutter pub get
 
-      - name: Build release APK
+      - name: Generate App Icon
+        run: dart run flutter_launcher_icons
+
+      - name: Generate Splash Screen
+        run: dart run flutter_native_splash:create
+
+      - name: Build APK Release
         run: flutter build apk --release
 
-      - name: Upload APK artifact
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: promo-video-studio-release-apk
+          name: promo-video-studio-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 30
