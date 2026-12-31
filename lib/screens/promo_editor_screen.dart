@@ -1,7 +1,10 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:audioplayers/audioplayers.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:gal/gal.dart';
@@ -33,6 +36,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     with SingleTickerProviderStateMixin {
   final GlobalKey _previewBoundaryKey = GlobalKey();
   final FlutterTts _tts = FlutterTts();
+  final AudioPlayer _sfxPlayer = AudioPlayer();
   final ThreeDeviceController _threeController = ThreeDeviceController();
 
   late final AnimationController _controller;
@@ -44,7 +48,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   int _selectedSceneIndex = 0;
   bool _playAllScenes = true;
   bool _useThreeDMode = false;
-  String _threeDAnimMode = 'spin3d'; // 'spin3d' | 'heroTilt'
   String _threeDModel = 'samsung'; // 'samsung' | 'iphone' | 'laptop' | 'macbook'
   bool _isExporting = false;
   bool _isSpeaking = false;
@@ -115,7 +118,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     final hasAnyVoice = _config.scenes.any(
       (s) => s.enableVoiceover && s.effectiveVoiceText.isNotEmpty,
     );
-    if (!hasAnyVoice) return clips;
+    final hasAnySfx = _config.scenes.any((s) => s.sfx != 'none');
+    if (!hasAnyVoice && !hasAnySfx) return clips;
 
     final tempDir = await getTemporaryDirectory();
     int elapsedMs = 0;
@@ -147,6 +151,27 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
               startMs: elapsedMs,
             ),
           );
+        }
+      }
+      if (scene.sfx != 'none') {
+        final custom = scene.sfx == 'custom';
+        final source = scene.customSfxPath;
+        final ext = custom && source != null ? source.split('.').last : 'wav';
+        final copy = File('${tempDir.path}/promo_sfx_$i.$ext');
+        if (!custom) {
+          final data = await rootBundle.load('assets/sfx/${scene.sfx}.wav');
+          await copy.writeAsBytes(
+            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          );
+        } else if (source != null && File(source).existsSync()) {
+          await File(source).copy(copy.path);
+        }
+        if (copy.existsSync()) {
+          clips.add(SceneAudioClip(
+            filePath: copy.path,
+            startMs: elapsedMs,
+            volume: scene.sfxVolume,
+          ));
         }
       }
       elapsedMs += scene.durationSec * 1000;
@@ -269,6 +294,41 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     });
     _syncControllerDuration();
     widget.onConfigChanged(_config);
+  }
+
+  Future<void> _previewSfx([PromoScene? target]) async {
+    final scene = target ?? _activeScene;
+    await _sfxPlayer.stop();
+    if (scene.sfx == 'none') return;
+    final path = scene.customSfxPath;
+    if (scene.sfx == 'custom' && (path == null || !File(path).existsSync())) {
+      return;
+    }
+    await _sfxPlayer.play(
+      scene.sfx == 'custom'
+          ? DeviceFileSource(path!)
+          : AssetSource('sfx/${scene.sfx}.wav'),
+      volume: scene.sfxVolume,
+    );
+  }
+
+  Future<void> _importSfx() async {
+    final picked = await openFile(
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Audio', mimeTypes: ['audio/*']),
+      ],
+    );
+    if (picked == null) return;
+    // Simpan permanen agar project tetap bisa memakainya
+    final dir = await getApplicationDocumentsDirectory();
+    final ext = picked.name.contains('.') ? picked.name.split('.').last : 'mp3';
+    final path =
+        '${dir.path}/sfx_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await File(path).writeAsBytes(await picked.readAsBytes());
+    if (!mounted) return;
+    final updated = _activeScene.copyWith(sfx: 'custom', customSfxPath: path);
+    _updateActiveScene(updated);
+    await _previewSfx(updated);
   }
 
   Future<void> _pickScreenshot() async {
@@ -402,6 +462,27 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     }
   }
 
+  Map<String, dynamic> _threeSceneData(int index) {
+    final scene = _config.scenes[index];
+    final layout = scene.sceneLayout == SceneLayout.autoAlternate
+        ? (_isLandscape
+            ? (index.isEven ? SceneLayout.textLeft : SceneLayout.textRight)
+            : SceneLayout.textTop)
+        : scene.sceneLayout;
+    final argb = _config.textColor.toARGB32();
+    return {
+      'headline': scene.headline,
+      'subheadline': scene.subheadline,
+      'layout': layout.name,
+      'textAnim': scene.textAnimation.name,
+      'textColor': '#${argb.toRadixString(16).padLeft(8, '0').substring(2)}',
+      'motion': scene.motion3d.name,
+      'fx': scene.effect3d.name,
+      'duration': scene.durationSec,
+      'imageKey': scene.localImagePath ?? '',
+    };
+  }
+
   Future<void> _exportThreeDVideo() async {
     if (_isExporting) return;
     if (!_threeController.isReady) {
@@ -461,7 +542,10 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
 
       final mp4Path = await VideoExportService.exportThreeDVideo(
         threeController: _threeController,
-        durationMs: _activeScene.durationSec * 1000,
+        scenes: [
+          for (var i = 0; i < _config.scenes.length; i++) _threeSceneData(i),
+        ],
+        durationMs: _config.durationMs,
         fps: _config.fps,
         isLandscape: _isLandscape,
         audioClips: generatedClips,
@@ -574,6 +658,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
 
   @override
   void dispose() {
+    _sfxPlayer.dispose();
     _tts.stop();
     _controller.dispose();
     _headlineController.dispose();
@@ -669,9 +754,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                             decoration: _config.backgroundDecoration,
                             child: ThreeDeviceView(
                               controller: _threeController,
-                              screenImagePath: _activeScene.localImagePath,
+                              sceneData: _threeSceneData(_selectedSceneIndex
+                                  .clamp(0, _config.scenes.length - 1)),
                               phoneColor: _config.deviceColor,
-                              mode: _threeDAnimMode,
                               model: _threeDModel,
                               bgFrom: _config.bgColor,
                               bgTo: _config.bgType == BgType.solid
@@ -1013,6 +1098,53 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           },
         ),
         const Divider(height: 24),
+        const Text('Efek Suara (awal scene)',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final name in const [
+              'none', 'whoosh', 'pop', 'klik', 'ding', 'naik', 'dentum',
+              'kilau', 'notifikasi', 'sukses', 'ketik',
+            ])
+              ChoiceChip(
+                label: Text(name == 'none'
+                    ? 'Tanpa Suara'
+                    : '${name[0].toUpperCase()}${name.substring(1)}'),
+                selected: scene.sfx == name,
+                onSelected: (_) {
+                  final updated = scene.copyWith(sfx: name);
+                  _updateActiveScene(updated);
+                  _previewSfx(updated);
+                },
+              ),
+            ActionChip(
+              avatar: const Icon(Icons.audio_file_rounded, size: 18),
+              label: Text(scene.sfx == 'custom'
+                  ? 'File sendiri ✓'
+                  : 'Impor file...'),
+              onPressed: _importSfx,
+            ),
+          ],
+        ),
+        if (scene.sfx != 'none')
+          Row(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.play_arrow_rounded),
+                onPressed: _previewSfx,
+              ),
+              Expanded(
+                child: Slider(
+                  value: scene.sfxVolume.clamp(0.0, 1.0),
+                  onChanged: (v) =>
+                      _updateActiveScene(scene.copyWith(sfxVolume: v)),
+                ),
+              ),
+              Text('${(scene.sfxVolume * 100).round()}%'),
+            ],
+          ),
+        const Divider(height: 24),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           secondary: const Icon(Icons.record_voice_over_rounded),
@@ -1157,21 +1289,40 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
               ),
             ],
           ),
+          const SizedBox(height: 6),
+          const Text('Gerak 3D (scene ini)',
+              style: TextStyle(fontWeight: FontWeight.w600)),
           Wrap(
             spacing: 8,
             children: [
-              ChoiceChip(
-                label: const Text('3D Spin (Belakang → Depan)'),
-                selected: _threeDAnimMode == 'spin3d',
-                onSelected: (_) =>
-                    setState(() => _threeDAnimMode = 'spin3d'),
-              ),
-              ChoiceChip(
-                label: const Text('Hero Tilt'),
-                selected: _threeDAnimMode == 'heroTilt',
-                onSelected: (_) =>
-                    setState(() => _threeDAnimMode = 'heroTilt'),
-              ),
+              for (final m in Motion3D.values)
+                ChoiceChip(
+                  label: Text(const [
+                    'Spin Belakang-Depan', 'Hero Tilt', 'Flip 360', 'Zoom In',
+                    'Naik', 'Melayang', 'Diam',
+                  ][m.index]),
+                  selected: _activeScene.motion3d == m,
+                  onSelected: (_) =>
+                      _updateActiveScene(_activeScene.copyWith(motion3d: m)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text('Efek 3D (scene ini)',
+              style: TextStyle(fontWeight: FontWeight.w600)),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final e in Effect3D.values)
+                ChoiceChip(
+                  label: Text(const [
+                    'Tanpa Efek', 'Partikel', 'Konfeti', 'Cincin Orbit',
+                    'Lampu Neon',
+                  ][e.index]),
+                  selected: _activeScene.effect3d == e,
+                  onSelected: (_) =>
+                      _updateActiveScene(_activeScene.copyWith(effect3d: e)),
+                ),
             ],
           ),
           const Divider(height: 24),
@@ -1347,7 +1498,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 Text('Mode Render: ${_useThreeDMode ? "True 3D (WebGL)" : "2D/2.5D Multi-Scene"}'),
                 Text('Jumlah Scene: ${_config.scenes.length} scene'),
                 Text('Scene dengan Suara: $voicedCount scene'),
-                Text('Total Durasi: ${_useThreeDMode ? _activeScene.durationSec : _config.totalDurationSec} detik'),
+                Text('Total Durasi: ${_config.totalDurationSec} detik'),
                 Text('Resolusi Output: ${resW}x$resH @ ${_config.fps}fps'),
               ],
             ),
@@ -1361,7 +1512,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           icon: const Icon(Icons.movie_creation_rounded),
           label: Text(
             _useThreeDMode
-                ? 'Export Scene Ini ke True 3D MP4'
+                ? 'Export Semua Scene ke True 3D MP4'
                 : 'Export Semua Scene ke MP4',
           ),
         ),
@@ -1653,6 +1804,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             height: double.infinity,
             child: Image.file(
               File(scene.localImagePath!),
+              filterQuality: FilterQuality.high,
               fit: BoxFit.contain,
               alignment: Alignment.center,
             ),
@@ -1852,6 +2004,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                       child: hasImage
                           ? Image.file(
                               File(scene.localImagePath!),
+                              filterQuality: FilterQuality.high,
                               fit: BoxFit.contain,
                             )
                           : const Icon(
