@@ -23,13 +23,43 @@ class PromoScene {
   final String? localImagePath;
   final int durationSec;
 
+  // Pengaturan khusus per scene
+  final SceneLayout sceneLayout;
+  final MockupAnimation mockupAnimation;
+  final TextAnimation textAnimation;
+
+  // Pengaturan Auto Voiceover (TTS) per scene
+  final bool enableVoiceover;
+  final String customVoiceText;
+  final String voiceLanguage;
+  final double voiceRate;
+  final double voicePitch;
+
   const PromoScene({
     required this.id,
     this.headline = 'Judul Scene',
     this.subheadline = 'Jelaskan fitur unggulanmu di sini',
     this.localImagePath,
     this.durationSec = 5,
+    this.sceneLayout = SceneLayout.autoAlternate,
+    this.mockupAnimation = MockupAnimation.tilt3d,
+    this.textAnimation = TextAnimation.slideUp,
+    this.enableVoiceover = false,
+    this.customVoiceText = '',
+    this.voiceLanguage = 'id-ID',
+    this.voiceRate = 0.48,
+    this.voicePitch = 1.0,
   });
+
+  String get effectiveVoiceText {
+    final custom = customVoiceText.trim();
+    if (custom.isNotEmpty) return custom;
+    final h = headline.trim();
+    final s = subheadline.trim();
+    if (h.isEmpty) return s;
+    if (s.isEmpty) return h;
+    return '$h. $s';
+  }
 
   PromoScene copyWith({
     String? id,
@@ -38,6 +68,14 @@ class PromoScene {
     String? localImagePath,
     bool clearImage = false,
     int? durationSec,
+    SceneLayout? sceneLayout,
+    MockupAnimation? mockupAnimation,
+    TextAnimation? textAnimation,
+    bool? enableVoiceover,
+    String? customVoiceText,
+    String? voiceLanguage,
+    double? voiceRate,
+    double? voicePitch,
   }) {
     return PromoScene(
       id: id ?? this.id,
@@ -46,6 +84,14 @@ class PromoScene {
       localImagePath:
           clearImage ? null : (localImagePath ?? this.localImagePath),
       durationSec: durationSec ?? this.durationSec,
+      sceneLayout: sceneLayout ?? this.sceneLayout,
+      mockupAnimation: mockupAnimation ?? this.mockupAnimation,
+      textAnimation: textAnimation ?? this.textAnimation,
+      enableVoiceover: enableVoiceover ?? this.enableVoiceover,
+      customVoiceText: customVoiceText ?? this.customVoiceText,
+      voiceLanguage: voiceLanguage ?? this.voiceLanguage,
+      voiceRate: voiceRate ?? this.voiceRate,
+      voicePitch: voicePitch ?? this.voicePitch,
     );
   }
 
@@ -55,9 +101,31 @@ class PromoScene {
         'subheadline': subheadline,
         'localImagePath': localImagePath,
         'durationSec': durationSec,
+        'sceneLayout': sceneLayout.name,
+        'mockupAnimation': mockupAnimation.name,
+        'textAnimation': textAnimation.name,
+        'enableVoiceover': enableVoiceover,
+        'customVoiceText': customVoiceText,
+        'voiceLanguage': voiceLanguage,
+        'voiceRate': voiceRate,
+        'voicePitch': voicePitch,
       };
 
-  factory PromoScene.fromMap(Map<String, dynamic> map) {
+  static T _enumByName<T extends Enum>(
+      List<T> values, String? name, T fallback) {
+    if (name == null) return fallback;
+    for (final v in values) {
+      if (v.name == name) return v;
+    }
+    return fallback;
+  }
+
+  factory PromoScene.fromMap(
+    Map<String, dynamic> map, {
+    SceneLayout fallbackLayout = SceneLayout.autoAlternate,
+    MockupAnimation fallbackMockupAnim = MockupAnimation.tilt3d,
+    TextAnimation fallbackTextAnim = TextAnimation.slideUp,
+  }) {
     return PromoScene(
       id: (map['id'] as String?) ??
           DateTime.now().microsecondsSinceEpoch.toString(),
@@ -66,17 +134,34 @@ class PromoScene {
           'Jelaskan fitur unggulanmu di sini',
       localImagePath: map['localImagePath'] as String?,
       durationSec: ((map['durationSec'] as int?) ?? 5).clamp(2, 30),
+      sceneLayout: _enumByName(
+        SceneLayout.values,
+        map['sceneLayout'] as String?,
+        fallbackLayout,
+      ),
+      mockupAnimation: _enumByName(
+        MockupAnimation.values,
+        map['mockupAnimation'] as String?,
+        fallbackMockupAnim,
+      ),
+      textAnimation: _enumByName(
+        TextAnimation.values,
+        map['textAnimation'] as String?,
+        fallbackTextAnim,
+      ),
+      enableVoiceover: (map['enableVoiceover'] as bool?) ?? false,
+      customVoiceText: (map['customVoiceText'] as String?) ?? '',
+      voiceLanguage: (map['voiceLanguage'] as String?) ?? 'id-ID',
+      voiceRate: ((map['voiceRate'] as num?) ?? 0.48).toDouble(),
+      voicePitch: ((map['voicePitch'] as num?) ?? 1.0).toDouble(),
     );
   }
 }
 
 class PromoConfig {
   final List<PromoScene> scenes;
-  final SceneLayout sceneLayout;
   final VideoAspectRatio aspectRatio;
   final MockupType mockupType;
-  final MockupAnimation mockupAnimation;
-  final TextAnimation textAnimation;
   final BgType bgType;
   final BgDirection bgDirection;
   final Color bgColor;
@@ -92,19 +177,22 @@ class PromoConfig {
         headline: 'Kasir POS Laundry',
         subheadline: 'Aplikasi kasir berbasis Android dengan sistem Multi-Outlet',
         durationSec: 5,
+        sceneLayout: SceneLayout.textLeft,
+        mockupAnimation: MockupAnimation.tilt3d,
+        textAnimation: TextAnimation.slideUp,
       ),
       PromoScene(
         id: 'scene_2',
         headline: 'Pantau Semua Laporan Keuangan',
         subheadline: 'Ringkasan penjualan dan laba bersih tersaji otomatis',
         durationSec: 5,
+        sceneLayout: SceneLayout.textRight,
+        mockupAnimation: MockupAnimation.tilt3d,
+        textAnimation: TextAnimation.fade,
       ),
     ],
-    this.sceneLayout = SceneLayout.autoAlternate,
     this.aspectRatio = VideoAspectRatio.landscape16x9,
     this.mockupType = MockupType.galaxyUltra,
-    this.mockupAnimation = MockupAnimation.tilt3d,
-    this.textAnimation = TextAnimation.slideUp,
     this.bgType = BgType.gradient,
     this.bgDirection = BgDirection.diagonal,
     this.bgColor = const Color(0xFF0E3B4F),
@@ -130,11 +218,8 @@ class PromoConfig {
 
   PromoConfig copyWith({
     List<PromoScene>? scenes,
-    SceneLayout? sceneLayout,
     VideoAspectRatio? aspectRatio,
     MockupType? mockupType,
-    MockupAnimation? mockupAnimation,
-    TextAnimation? textAnimation,
     BgType? bgType,
     BgDirection? bgDirection,
     Color? bgColor,
@@ -145,11 +230,8 @@ class PromoConfig {
   }) {
     return PromoConfig(
       scenes: scenes ?? this.scenes,
-      sceneLayout: sceneLayout ?? this.sceneLayout,
       aspectRatio: aspectRatio ?? this.aspectRatio,
       mockupType: mockupType ?? this.mockupType,
-      mockupAnimation: mockupAnimation ?? this.mockupAnimation,
-      textAnimation: textAnimation ?? this.textAnimation,
       bgType: bgType ?? this.bgType,
       bgDirection: bgDirection ?? this.bgDirection,
       bgColor: bgColor ?? this.bgColor,
@@ -182,11 +264,8 @@ class PromoConfig {
 
   Map<String, dynamic> toMap() => {
         'scenes': scenes.map((s) => s.toMap()).toList(),
-        'sceneLayout': sceneLayout.name,
         'aspectRatio': aspectRatio.name,
         'mockupType': mockupType.name,
-        'mockupAnimation': mockupAnimation.name,
-        'textAnimation': textAnimation.name,
         'bgType': bgType.name,
         'bgDirection': bgDirection.name,
         'bgColor': bgColor.toARGB32(),
@@ -200,36 +279,36 @@ class PromoConfig {
 
   factory PromoConfig.fromJson(String source) {
     final map = jsonDecode(source) as Map<String, dynamic>;
-    T enumByName<T extends Enum>(List<T> values, String? name, T fallback) {
-      if (name == null) return fallback;
-      for (final v in values) {
-        if (v.name == name) return v;
-      }
-      return fallback;
-    }
+    final legacyLayout = PromoScene._enumByName(
+      SceneLayout.values,
+      map['sceneLayout'] as String?,
+      SceneLayout.autoAlternate,
+    );
+    final legacyMockupAnim = PromoScene._enumByName(
+      MockupAnimation.values,
+      map['mockupAnimation'] as String?,
+      MockupAnimation.tilt3d,
+    );
+    final legacyTextAnim = PromoScene._enumByName(
+      TextAnimation.values,
+      map['textAnimation'] as String?,
+      TextAnimation.slideUp,
+    );
 
     List<PromoScene> parsedScenes = [];
     final rawScenes = map['scenes'];
     if (rawScenes is List && rawScenes.isNotEmpty) {
       parsedScenes = rawScenes
           .where((e) => e is Map<String, dynamic>)
-          .map((e) => PromoScene.fromMap(e as Map<String, dynamic>))
+          .map(
+            (e) => PromoScene.fromMap(
+              e as Map<String, dynamic>,
+              fallbackLayout: legacyLayout,
+              fallbackMockupAnim: legacyMockupAnim,
+              fallbackTextAnim: legacyTextAnim,
+            ),
+          )
           .toList();
-    } else if (map['headline'] != null) {
-      // Kompatibilitas draft lama (single scene)
-      parsedScenes = [
-        PromoScene(
-          id: 'scene_1',
-          headline:
-              (map['headline'] as String?) ?? 'Kelola Bisnismu Lebih Cepat',
-          subheadline: (map['subheadline'] as String?) ??
-              'Praktis langsung dari HP kamu',
-          localImagePath: map['localImagePath'] as String?,
-          durationSec: (((map['durationMs'] as int?) ?? 4000) / 1000)
-              .round()
-              .clamp(2, 30),
-        ),
-      ];
     }
 
     if (parsedScenes.isEmpty) {
@@ -238,37 +317,22 @@ class PromoConfig {
 
     return PromoConfig(
       scenes: parsedScenes,
-      sceneLayout: enumByName(
-        SceneLayout.values,
-        map['sceneLayout'] as String?,
-        SceneLayout.autoAlternate,
-      ),
-      aspectRatio: enumByName(
+      aspectRatio: PromoScene._enumByName(
         VideoAspectRatio.values,
         map['aspectRatio'] as String?,
         VideoAspectRatio.landscape16x9,
       ),
-      mockupType: enumByName(
+      mockupType: PromoScene._enumByName(
         MockupType.values,
         map['mockupType'] as String?,
         MockupType.galaxyUltra,
       ),
-      mockupAnimation: enumByName(
-        MockupAnimation.values,
-        map['mockupAnimation'] as String?,
-        MockupAnimation.tilt3d,
-      ),
-      textAnimation: enumByName(
-        TextAnimation.values,
-        map['textAnimation'] as String?,
-        TextAnimation.slideUp,
-      ),
-      bgType: enumByName(
+      bgType: PromoScene._enumByName(
         BgType.values,
         map['bgType'] as String?,
         BgType.gradient,
       ),
-      bgDirection: enumByName(
+      bgDirection: PromoScene._enumByName(
         BgDirection.values,
         map['bgDirection'] as String?,
         BgDirection.diagonal,
