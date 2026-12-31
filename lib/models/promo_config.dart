@@ -267,6 +267,9 @@ class PromoConfig {
   final Color deviceColor;
   final Color textColor;
   final int fps;
+  final String musicPath; // '' = tanpa musik
+  final double musicVolume;
+  final bool autoDuration;
 
   const PromoConfig({
     this.scenes = const [
@@ -298,6 +301,9 @@ class PromoConfig {
     this.deviceColor = const Color(0xFF1E293B),
     this.textColor = Colors.white,
     this.fps = 30,
+    this.musicPath = '',
+    this.musicVolume = 0.25,
+    this.autoDuration = true,
   });
 
   int get totalDurationSec {
@@ -325,6 +331,9 @@ class PromoConfig {
     Color? deviceColor,
     Color? textColor,
     int? fps,
+    String? musicPath,
+    double? musicVolume,
+    bool? autoDuration,
   }) {
     return PromoConfig(
       scenes: scenes ?? this.scenes,
@@ -337,6 +346,9 @@ class PromoConfig {
       deviceColor: deviceColor ?? this.deviceColor,
       textColor: textColor ?? this.textColor,
       fps: fps ?? this.fps,
+      musicPath: musicPath ?? this.musicPath,
+      musicVolume: musicVolume ?? this.musicVolume,
+      autoDuration: autoDuration ?? this.autoDuration,
     );
   }
 
@@ -382,6 +394,9 @@ class PromoConfig {
         'deviceColor': deviceColor.toARGB32(),
         'textColor': textColor.toARGB32(),
         'fps': fps,
+        'musicPath': musicPath,
+        'musicVolume': musicVolume,
+        'autoDuration': autoDuration,
       };
 
   String toJson() => jsonEncode(toMap());
@@ -451,6 +466,9 @@ class PromoConfig {
       deviceColor: Color((map['deviceColor'] as int?) ?? 0xFF1E293B),
       textColor: Color((map['textColor'] as int?) ?? 0xFFFFFFFF),
       fps: (map['fps'] as int?) ?? 30,
+      musicPath: (map['musicPath'] as String?) ?? '',
+      musicVolume: ((map['musicVolume'] as num?) ?? 0.25).toDouble(),
+      autoDuration: (map['autoDuration'] as bool?) ?? true,
     );
   }
 }

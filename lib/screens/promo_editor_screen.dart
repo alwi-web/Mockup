@@ -193,37 +193,50 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     if (!hasAnyVoice && !hasAnySfx) return clips;
 
     final tempDir = await getTemporaryDirectory();
-    int elapsedMs = 0;
 
+    // 1) Siapkan semua voiceover dulu agar panjangnya diketahui.
+    final voiceFiles = <int, String>{};
     for (int i = 0; i < _config.scenes.length; i++) {
       final scene = _config.scenes[i];
+      if (!scene.enableVoiceover) continue;
       final own = scene.customVoicePath;
-      final useOwn = own.isNotEmpty && File(own).existsSync();
-      if (scene.enableVoiceover && useOwn) {
-        clips.add(SceneAudioClip(
-          filePath: own,
-          startMs: elapsedMs,
-          volume: scene.voiceVolume,
-        ));
-      } else if (scene.enableVoiceover &&
-          scene.effectiveVoiceText.isNotEmpty) {
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      if (own.isNotEmpty && File(own).existsSync()) {
+        // Pakai salinan: file sementara dihapus setelah ekspor.
+        final ext = own.split('.').last;
+        final copy = '${tempDir.path}/promo_voice_${stamp}_$i.$ext';
+        await File(own).copy(copy);
+        voiceFiles[i] = copy;
+      } else if (scene.effectiveVoiceText.isNotEmpty) {
         onProgress(0.05, 'Membuat suara Scene ${i + 1}...');
         await _applyVoice(scene);
         await _tts.setVolume(1.0);
 
-        final fullPath = '${tempDir.path}/'
-            'promo_tts_${DateTime.now().millisecondsSinceEpoch}_$i.wav';
+        final fullPath = '${tempDir.path}/promo_tts_${stamp}_$i.wav';
 
         // true = simpan persis di fullPath, bukan di folder Musik.
         await _tts.synthesizeToFile(scene.effectiveVoiceText, fullPath, true);
+        if (File(fullPath).existsSync()) voiceFiles[i] = fullPath;
+      }
+    }
 
-        if (File(fullPath).existsSync()) {
-          clips.add(SceneAudioClip(
-            filePath: fullPath,
-            startMs: elapsedMs,
-            volume: scene.voiceVolume,
-          ));
-        }
+    // 2) Panjangkan scene yang narasinya lebih lama dari durasinya.
+    if (_config.autoDuration) {
+      await _fitDurations(voiceFiles);
+    }
+
+    // 3) Susun jadwal suara.
+    int elapsedMs = 0;
+    for (int i = 0; i < _config.scenes.length; i++) {
+      final scene = _config.scenes[i];
+      final voice = voiceFiles[i];
+      if (voice != null) {
+        clips.add(SceneAudioClip(
+          filePath: voice,
+          startMs: elapsedMs,
+          volume: scene.voiceVolume,
+          isVoice: true,
+        ));
       }
       if (scene.sfx != 'none') {
         final custom = scene.sfx == 'custom';
@@ -250,6 +263,52 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     }
 
     return clips;
+  }
+
+  Future<void> _fitDurations(Map<int, String> voiceFiles) async {
+    final list = List<PromoScene>.from(_config.scenes);
+    for (final entry in voiceFiles.entries) {
+      final length = await VideoExportService.audioDuration(entry.value);
+      if (length == null) continue;
+      final needed = (length + 0.3).ceil();
+      if (needed > 30) {
+        throw Exception(
+          'Narasi Scene ${entry.key + 1} $needed detik, batas per scene 30.',
+        );
+      }
+      if (needed > list[entry.key].durationSec) {
+        list[entry.key] = list[entry.key].copyWith(durationSec: needed);
+      }
+    }
+    final total = list.fold<int>(0, (sum, s) => sum + s.durationSec);
+    if (total > 60) {
+      throw Exception(
+        'Narasi butuh $total detik, batasnya 60. Pendekkan naskah.',
+      );
+    }
+    if (!mounted) return;
+    _updateConfig(_config.copyWith(scenes: list), updateDuration: true);
+  }
+
+  BackgroundMusic? get _backgroundMusic => _config.musicPath.isEmpty
+      ? null
+      : BackgroundMusic(
+          filePath: _config.musicPath,
+          volume: _config.musicVolume,
+        );
+
+  Future<void> _importMusic() async {
+    final file = await openFile(acceptedTypeGroups: const [
+      XTypeGroup(label: 'Audio', mimeTypes: ['audio/*']),
+    ]);
+    if (file == null) return;
+    final dir = await getApplicationDocumentsDirectory();
+    final ext = file.name.contains('.') ? file.name.split('.').last : 'mp3';
+    final path =
+        '${dir.path}/music_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await File(file.path).copy(path);
+    if (!mounted) return;
+    _updateConfig(_config.copyWith(musicPath: path));
   }
 
   void _syncSceneControllers() {
@@ -498,6 +557,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         fps: _config.fps,
         isLandscape: _isLandscape,
         audioClips: generatedClips,
+        music: _backgroundMusic,
         onProgress: (progress, status) {
           if (!mounted) return;
           _exportProgress = progress;
@@ -646,6 +706,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         fps: _config.fps,
         isLandscape: _isLandscape,
         audioClips: generatedClips,
+        music: _backgroundMusic,
         onProgress: (progress, status) {
           if (!mounted) return;
           _exportProgress = progress;
@@ -1719,6 +1780,56 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           ],
         ),
         const SizedBox(height: 16),
+        const Text('Musik Latar', style: TextStyle(fontWeight: FontWeight.w600)),
+        const Text(
+          'Diulang sepanjang video, mengecil saat voiceover bicara. '
+          'Terdengar di hasil export.',
+          style: TextStyle(fontSize: 11),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.library_music_rounded, size: 18),
+              label: Text(_config.musicPath.isEmpty
+                  ? 'Pilih musik...'
+                  : 'Musik terpasang ✓ (ganti)'),
+              onPressed: _importMusic,
+            ),
+            if (_config.musicPath.isNotEmpty)
+              ActionChip(
+                label: const Text('Hapus musik'),
+                onPressed: () =>
+                    _updateConfig(_config.copyWith(musicPath: '')),
+              ),
+          ],
+        ),
+        if (_config.musicPath.isNotEmpty)
+          Row(
+            children: [
+              Text('Volume: ${(_config.musicVolume * 100).round()}%'),
+              Expanded(
+                child: Slider(
+                  value: _config.musicVolume.clamp(0.0, 1.0),
+                  onChanged: (v) =>
+                      _updateConfig(_config.copyWith(musicVolume: v)),
+                ),
+              ),
+            ],
+          ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Durasi ikut narasi'),
+          subtitle: const Text(
+            'Saat export, scene dipanjangkan bila voiceover belum selesai',
+            style: TextStyle(fontSize: 11),
+          ),
+          value: _config.autoDuration,
+          onChanged: (val) =>
+              _updateConfig(_config.copyWith(autoDuration: val)),
+        ),
+        const SizedBox(height: 12),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(12),

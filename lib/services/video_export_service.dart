@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -15,12 +16,22 @@ class SceneAudioClip {
   final int startMs;
 
   final double volume;
+  final bool isVoice;
 
   const SceneAudioClip({
     required this.filePath,
     required this.startMs,
     this.volume = 1.0,
+    this.isVoice = false,
   });
+}
+
+/// Musik latar: diulang sepanjang video dan mengecil saat voiceover bicara.
+class BackgroundMusic {
+  final String filePath;
+  final double volume;
+
+  const BackgroundMusic({required this.filePath, required this.volume});
 }
 
 class VideoExportService {
@@ -32,6 +43,7 @@ class VideoExportService {
     required bool isLandscape,
     required void Function(double progress, String status) onProgress,
     List<SceneAudioClip> audioClips = const [],
+    BackgroundMusic? music,
   }) async {
     final tempDir = await getTemporaryDirectory();
     final sessionId = DateTime.now().millisecondsSinceEpoch;
@@ -92,6 +104,7 @@ class VideoExportService {
         targetWidth: targetWidth,
         targetHeight: targetHeight,
         audioClips: audioClips,
+        music: music,
         onProgress: onProgress,
       );
     } finally {
@@ -111,6 +124,7 @@ class VideoExportService {
     required bool isLandscape,
     required void Function(double progress, String status) onProgress,
     List<SceneAudioClip> audioClips = const [],
+    BackgroundMusic? music,
   }) async {
     final tempDir = await getTemporaryDirectory();
     final sessionId = DateTime.now().millisecondsSinceEpoch;
@@ -160,6 +174,7 @@ class VideoExportService {
         targetWidth: targetWidth,
         targetHeight: targetHeight,
         audioClips: audioClips,
+        music: music,
         onProgress: onProgress,
       );
     } finally {
@@ -171,6 +186,13 @@ class VideoExportService {
     }
   }
 
+  /// Panjang file audio dalam detik, null jika tidak terbaca.
+  static Future<double?> audioDuration(String path) async {
+    final session = await FFprobeKit.getMediaInformation(path);
+    final value = session.getMediaInformation()?.getDuration();
+    return value == null ? null : double.tryParse(value);
+  }
+
   static Future<String> _encodeFramesToMp4({
     required Directory framesDir,
     required String outputPath,
@@ -179,6 +201,7 @@ class VideoExportService {
     required int targetWidth,
     required int targetHeight,
     required List<SceneAudioClip> audioClips,
+    BackgroundMusic? music,
     required void Function(double progress, String status) onProgress,
   }) async {
     onProgress(0.85, 'Menggabungkan frame & suara menjadi MP4...');
@@ -192,7 +215,9 @@ class VideoExportService {
       '-i "${framesDir.path}/frame_%05d.png"',
     ];
 
-    if (validAudio.isEmpty) {
+    final hasMusic = music != null && File(music.filePath).existsSync();
+
+    if (validAudio.isEmpty && !hasMusic) {
       args.addAll([
         '-vf "scale=$targetWidth:$targetHeight:force_original_aspect_ratio=decrease,pad=$targetWidth:$targetHeight:(ow-iw)/2:(oh-ih)/2:color=#0B1628"',
         '-c:v libx264',
@@ -220,11 +245,37 @@ class VideoExportService {
         labels.add(label);
       }
 
-      if (validAudio.length == 1) {
+      if (hasMusic) {
+        // Rentang waktu (detik) saat voiceover terdengar.
+        final speaking = <String>[];
+        for (final clip in validAudio.where((c) => c.isVoice)) {
+          final length = await audioDuration(clip.filePath);
+          if (length == null) continue;
+          final start = clip.startMs / 1000;
+          speaking.add('between(t,${start.toStringAsFixed(2)},'
+              '${(start + length).toStringAsFixed(2)})');
+        }
+
+        final total = durationMs / 1000;
+        final base = music.volume.toStringAsFixed(2);
+        final volume = speaking.isEmpty
+            ? base
+            : "'$base*if(gt(${speaking.join('+')},0),0.35,1)':eval=frame";
+
+        args.add('-stream_loop -1 -i "${music.filePath}"');
+        filters.add(
+          '[${validAudio.length + 1}:a]atrim=0:${total.toStringAsFixed(2)},'
+          'asetpts=PTS-STARTPTS,volume=$volume,'
+          'afade=t=out:st=${(total - 1).toStringAsFixed(2)}:d=1[music]',
+        );
+        labels.add('[music]');
+      }
+
+      if (labels.length == 1) {
         filters.add('${labels.first}apad[aout]');
       } else {
         filters.add(
-          '${labels.join()}amix=inputs=${validAudio.length}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95,apad[aout]',
+          '${labels.join()}amix=inputs=${labels.length}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95,apad[aout]',
         );
       }
 
