@@ -18,6 +18,8 @@ enum TextAnimation {
   slideLeft, zoomOut, bounce, blurIn, wordByWord, flicker,
 }
 
+enum TextExit { none, fade, slideUp, slideDown, slideLeft, zoomIn, shrink, blur }
+
 enum TextEffect { none, shadow, glow, outline, gradient, highlight }
 
 /// Font bawaan ('' = font HP). Nama harus sama dengan pubspec.yaml.
@@ -85,6 +87,7 @@ class PromoScene {
   // Background per scene; null = otomatis (beda tiap scene)
   final String fontFamily;
   final TextEffect textEffect;
+  final TextExit textExit;
   final int? bgStart;
   final int? bgEnd;
   final BgDirection? bgDir;
@@ -113,6 +116,7 @@ class PromoScene {
     this.customVoicePath = '',
     this.fontFamily = '',
     this.textEffect = TextEffect.none,
+    this.textExit = TextExit.none,
     this.bgStart,
     this.bgEnd,
     this.bgDir,
@@ -153,6 +157,7 @@ class PromoScene {
     String? customVoicePath,
     String? fontFamily,
     TextEffect? textEffect,
+    TextExit? textExit,
     int? bgStart,
     int? bgEnd,
     BgDirection? bgDir,
@@ -182,6 +187,7 @@ class PromoScene {
       customVoicePath: customVoicePath ?? this.customVoicePath,
       fontFamily: fontFamily ?? this.fontFamily,
       textEffect: textEffect ?? this.textEffect,
+      textExit: textExit ?? this.textExit,
       bgStart: bgStart ?? this.bgStart,
       bgEnd: bgEnd ?? this.bgEnd,
       bgDir: bgDir ?? this.bgDir,
@@ -212,6 +218,7 @@ class PromoScene {
         'customVoicePath': customVoicePath,
         'fontFamily': fontFamily,
         'textEffect': textEffect.name,
+        'textExit': textExit.name,
         'bgStart': bgStart,
         'bgEnd': bgEnd,
         'bgDir': bgDir?.name,
@@ -273,6 +280,8 @@ class PromoScene {
       fontFamily: (map['fontFamily'] as String?) ?? '',
       textEffect: _enumByName(
           TextEffect.values, map['textEffect'] as String?, TextEffect.none),
+      textExit: _enumByName(
+          TextExit.values, map['textExit'] as String?, TextExit.none),
       bgStart: map['bgStart'] as int?,
       bgEnd: map['bgEnd'] as int?,
       bgDir: map['bgDir'] == null

@@ -648,6 +648,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       'textAnim': scene.textAnimation.name,
       'font': scene.fontFamily,
       'textFx': scene.textEffect.name,
+      'textExit': scene.textExit.name,
       'textColor': '#${argb.toRadixString(16).padLeft(8, '0').substring(2)}',
       'motion': scene.motion3d.name,
       'fx': scene.effect3d.name,
@@ -1282,6 +1283,26 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           ],
         ),
         const SizedBox(height: 10),
+        const Text('Transisi Keluar Tulisan',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final exit in TextExit.values)
+              ChoiceChip(
+                label: Text(const [
+                  'Tanpa', 'Memudar', 'Keluar Atas', 'Keluar Bawah',
+                  'Keluar Samping', 'Membesar', 'Mengecil', 'Memburam',
+                ][exit.index]),
+                selected: scene.textExit == exit,
+                onSelected: (_) {
+                  _updateActiveScene(scene.copyWith(textExit: exit));
+                  _replayAnimation();
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
         const Text('Efek Tulisan',
             style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
         Wrap(
@@ -1308,6 +1329,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 fontFamily: scene.fontFamily,
                 textEffect: scene.textEffect,
                 textAnimation: scene.textAnimation,
+                textExit: scene.textExit,
               ),
           ])),
         ),
@@ -2207,6 +2229,35 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         final p = (t / 0.25).clamp(0.0, 1.0);
         opacity = p >= 1 || (p * 12).floor().isOdd ? 1.0 : 0.15;
         break;
+    }
+
+    // Transisi keluar berjalan di 15% terakhir scene.
+    final out = Curves.easeInCubic.transform(((t - 0.85) / 0.15).clamp(0.0, 1.0));
+    if (out > 0 && scene.textExit != TextExit.none) {
+      opacity *= 1 - out;
+      switch (scene.textExit) {
+        case TextExit.slideUp:
+          offsetY -= out * canvasWidth * 0.08;
+          break;
+        case TextExit.slideDown:
+          offsetY += out * canvasWidth * 0.08;
+          break;
+        case TextExit.slideLeft:
+          offsetX -= out * canvasWidth * 0.12;
+          break;
+        case TextExit.zoomIn:
+          scale *= 1 + out * 0.4;
+          break;
+        case TextExit.shrink:
+          scale *= 1 - out * 0.4;
+          break;
+        case TextExit.blur:
+          blur += out * canvasWidth * 0.02;
+          break;
+        case TextExit.none:
+        case TextExit.fade:
+          break;
+      }
     }
 
     final double headlineFactor = _isLandscape
