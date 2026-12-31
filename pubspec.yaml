@@ -35,6 +35,7 @@ flutter:
   assets:
     - assets/app_icon.png
     - assets/three_mockup.html
+    - assets/three.min.js
     - assets/sfx/
 
 flutter_launcher_icons:

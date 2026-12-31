@@ -2030,8 +2030,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
               children: [
                 canvas,
                 Positioned(
-                  left: w * 0.05,
-                  right: w * 0.05,
+                  // Di layout menyamping, taruh di sisi teks agar HP tidak tertutup.
+                  left: w * (isSideBySide && !textOnLeft ? 0.55 : 0.05),
+                  right: w * (isSideBySide && textOnLeft ? 0.55 : 0.05),
                   bottom: h * 0.04,
                   child: Center(
                     child: Container(
