@@ -14,9 +14,12 @@ class SceneAudioClip {
   final String filePath;
   final int startMs;
 
+  final double volume;
+
   const SceneAudioClip({
     required this.filePath,
     required this.startMs,
+    this.volume = 1.0,
   });
 }
 
@@ -102,6 +105,7 @@ class VideoExportService {
   /// Export khusus mode True 3D (mengambil PNG langsung dari Three.js WebGL)
   static Future<String> exportThreeDVideo({
     required ThreeDeviceController threeController,
+    required List<Map<String, dynamic>> scenes,
     required int durationMs,
     required int fps,
     required bool isLandscape,
@@ -122,9 +126,23 @@ class VideoExportService {
     await WakelockPlus.enable();
 
     try {
+      for (final scene in scenes) {
+        await threeController.loadImage(scene['imageKey'] as String?);
+      }
+
+      var sceneIndex = -1;
+      var sceneStart = 0;
+      var sceneFrames = 0;
       for (int i = 0; i < totalFrames; i++) {
-        final double t = totalFrames == 1 ? 0.0 : i / (totalFrames - 1);
-        final pngBytes = await threeController.captureFrame(t);
+        while (i >= sceneStart + sceneFrames && sceneIndex < scenes.length - 1) {
+          sceneStart += sceneFrames;
+          sceneIndex++;
+          sceneFrames = (scenes[sceneIndex]['duration'] as int) * fps;
+          await threeController.setScene(scenes[sceneIndex]);
+        }
+        final t = ((i - sceneStart) / (sceneFrames - 1)).clamp(0.0, 1.0);
+        final pngBytes =
+            await threeController.captureFrame(t, targetWidth, targetHeight);
 
         final frameName = 'frame_${i.toString().padLeft(5, '0')}.png';
         final frameFile = File('${framesDir.path}/$frameName');
@@ -196,7 +214,9 @@ class VideoExportService {
         final delay = validAudio[i].startMs;
         final inputIndex = i + 1;
         final label = '[a$i]';
-        filters.add('[$inputIndex:a]adelay=$delay|$delay$label');
+        filters.add(
+          '[$inputIndex:a]volume=${validAudio[i].volume.toStringAsFixed(2)},adelay=$delay|$delay$label',
+        );
         labels.add(label);
       }
 
@@ -204,7 +224,7 @@ class VideoExportService {
         filters.add('${labels.first}apad[aout]');
       } else {
         filters.add(
-          '${labels.join()}amix=inputs=${validAudio.length}:duration=longest:dropout_transition=0,apad[aout]',
+          '${labels.join()}amix=inputs=${validAudio.length}:duration=longest:dropout_transition=0:normalize=0,alimiter=limit=0.95,apad[aout]',
         );
       }
 
