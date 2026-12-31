@@ -1,11 +1,14 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../models/promo_config.dart';
 import '../services/video_export_service.dart';
 
@@ -18,165 +21,179 @@ class PromoEditorScreen extends StatefulWidget {
 
 class _PromoEditorScreenState extends State<PromoEditorScreen>
     with SingleTickerProviderStateMixin {
-  static const _draftKey = 'promo_video_studio_draft_v1';
+  static const String _draftKey = 'promo_video_studio_draft_v1';
+
+  final GlobalKey _previewBoundaryKey = GlobalKey();
+  late final AnimationController _controller;
+  late final TextEditingController _headlineController;
+  late final TextEditingController _subheadlineController;
 
   PromoConfig _config = const PromoConfig();
-  late final AnimationController _controller;
-  final GlobalKey _canvasKey = GlobalKey();
-  final _headlineCtrl = TextEditingController();
-  final _subCtrl = TextEditingController();
-  bool _isSaving = false;
   bool _isExporting = false;
+  double _exportProgress = 0.0;
+  String _exportStatus = '';
 
   @override
   void initState() {
     super.initState();
-    _headlineCtrl.text = _config.headline;
-    _subCtrl.text = _config.subheadline;
     _controller = AnimationController(
       vsync: this,
       duration: Duration(milliseconds: _config.durationMs),
     )..repeat();
-    _loadLocalDraft();
+
+    _headlineController = TextEditingController(text: _config.headline);
+    _subheadlineController = TextEditingController(text: _config.subheadline);
+    _loadDraft();
   }
 
-  @override
-  void dispose() {
-    _controller.dispose();
-    _headlineCtrl.dispose();
-    _subCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadLocalDraft() async {
+  Future<void> _loadDraft() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_draftKey);
-    if (raw == null) return;
+    if (raw == null || raw.isEmpty) return;
 
     try {
-      final loaded = PromoConfig.fromJson(raw);
-      String? validImagePath = loaded.localImagePath;
-      if (validImagePath != null && !await File(validImagePath).exists()) {
-        validImagePath = null;
-      }
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      final loaded = PromoConfig.fromJson(map);
       if (!mounted) return;
       setState(() {
-        _config = loaded.copyWith(localImagePath: validImagePath);
-        _headlineCtrl.text = _config.headline;
-        _subCtrl.text = _config.subheadline;
-        _controller.duration = Duration(milliseconds: _config.durationMs);
-        _controller.repeat();
+        _config = loaded;
+        _headlineController.text = loaded.headline;
+        _subheadlineController.text = loaded.subheadline;
       });
+      _controller.duration = Duration(milliseconds: loaded.durationMs);
+      _controller.repeat();
     } catch (_) {
-      // Abaikan jika format draft lama tidak valid
+      // Abaikan draft lama yang korup
     }
   }
 
-  Future<void> _saveLocalDraft() async {
-    setState(() => _isSaving = true);
+  Future<void> _saveDraft() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_draftKey, _config.toJson());
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Draft tersimpan di HP!')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
+      await prefs.setString(_draftKey, jsonEncode(_config.toJson()));
+    } catch (_) {}
+  }
+
+  void _updateConfig(PromoConfig updated) {
+    setState(() => _config = updated);
+    _saveDraft();
   }
 
   Future<void> _pickScreenshot() async {
     final file = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (file == null) return;
-    setState(() => _config = _config.copyWith(localImagePath: file.path));
+    _updateConfig(_config.copyWith(imagePath: file.path));
+  }
+
+  void _replayAnimation() {
+    _controller
+      ..reset()
+      ..repeat();
   }
 
   Future<void> _exportVideo() async {
     if (_isExporting) return;
-    setState(() => _isExporting = true);
 
-    final progressNotifier = ValueNotifier<double>(0);
-    final statusNotifier = ValueNotifier<String>('Menyiapkan render...');
-    final (targetW, targetH) = _config.targetResolution;
+    setState(() {
+      _isExporting = true;
+      _exportProgress = 0.0;
+      _exportStatus = 'Menyiapkan render...';
+    });
 
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        title: Text('Export MP4 (${targetW}x$targetH)'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ValueListenableBuilder<double>(
-              valueListenable: progressNotifier,
-              builder: (_, val, __) => LinearProgressIndicator(value: val),
+      builder: (_) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: const Text('Export Video MP4'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(value: _exportProgress),
+                const SizedBox(height: 12),
+                Text(
+                  '${(_exportProgress * 100).toStringAsFixed(0)}% — $_exportStatus',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            ValueListenableBuilder<String>(
-              valueListenable: statusNotifier,
-              builder: (_, text, __) =>
-                  Text(text, style: const TextStyle(fontSize: 13)),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
 
     try {
-      final mp4Path = await VideoExportService.exportCanvasToMp4(
-        canvasKey: _canvasKey,
+      final mp4Path = await VideoExportService.exportPromoVideo(
+        boundaryKey: _previewBoundaryKey,
         controller: _controller,
         durationMs: _config.durationMs,
         fps: _config.fps,
-        targetWidth: targetW,
-        targetHeight: targetH,
-        onProgress: (p, msg) {
-          progressNotifier.value = p;
-          statusNotifier.value = msg;
+        isLandscape: _config.isLandscape,
+        onProgress: (progress, status) {
+          if (!mounted) return;
+          setState(() {
+            _exportProgress = progress;
+            _exportStatus = status;
+          });
         },
       );
-
-      if (!mounted) return;
-      Navigator.of(context).pop();
 
       await Gal.putVideo(mp4Path);
 
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('MP4 ${targetW}x$targetH tersimpan di Galeri!'),
-          action: SnackBarAction(
-            label: 'Share',
-            onPressed: () => Share.shareXFiles([XFile(mp4Path)]),
-          ),
+      Navigator.of(context, rootNavigator: true).pop();
+      _controller.repeat();
+
+      showDialog(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Berhasil!'),
+          content: const Text('Video MP4 Full HD sudah disimpan ke Galeri HP.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Tutup'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Share.shareXFiles([XFile(mp4Path)]),
+              icon: const Icon(Icons.share),
+              label: const Text('Share'),
+            ),
+          ],
         ),
       );
     } catch (e) {
-      if (mounted) {
-        Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal export: $e')),
-        );
-      }
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      _controller.repeat();
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal export: $e')),
+      );
     } finally {
-      progressNotifier.dispose();
-      statusNotifier.dispose();
-      if (mounted) setState(() => _isExporting = false);
+      if (mounted) {
+        setState(() => _isExporting = false);
+      }
     }
   }
 
-  void _pickColor(String title, Color current, ValueChanged<Color> onPick) {
+  Future<void> _pickColor({
+    required String title,
+    required Color current,
+    required ValueChanged<Color> onSelected,
+  }) async {
     Color temp = current;
-    showDialog(
+    await showDialog(
       context: context,
       builder: (_) => AlertDialog(
         title: Text(title),
         content: SingleChildScrollView(
           child: ColorPicker(
-            pickerColor: current,
+            pickerColor: temp,
             onColorChanged: (c) => temp = c,
+            enableAlpha: false,
           ),
         ),
         actions: [
@@ -186,7 +203,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           ),
           FilledButton(
             onPressed: () {
-              onPick(temp);
+              onSelected(temp);
               Navigator.pop(context);
             },
             child: const Text('Pilih'),
@@ -197,695 +214,637 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   }
 
   @override
+  void dispose() {
+    _controller.dispose();
+    _headlineController.dispose();
+    _subheadlineController.dispose();
+    super.dispose();
+  }
+
+  bool _isDesktopDevice(DeviceType type) {
+    return type == DeviceType.macbookPro || type == DeviceType.desktopBrowser;
+  }
+
+  Alignment _gradientBegin(GradientDirection dir) {
+    switch (dir) {
+      case GradientDirection.diagonal:
+        return Alignment.topLeft;
+      case GradientDirection.vertical:
+        return Alignment.topCenter;
+      case GradientDirection.horizontal:
+        return Alignment.centerLeft;
+    }
+  }
+
+  Alignment _gradientEnd(GradientDirection dir) {
+    switch (dir) {
+      case GradientDirection.diagonal:
+        return Alignment.bottomRight;
+      case GradientDirection.vertical:
+        return Alignment.bottomCenter;
+      case GradientDirection.horizontal:
+        return Alignment.centerRight;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Promo Video Studio'),
         actions: [
           IconButton(
-            onPressed: () => _controller.forward(from: 0),
-            tooltip: 'Replay Animasi',
-            icon: const Icon(Icons.replay_rounded),
+            tooltip: 'Replay animasi',
+            onPressed: _replayAnimation,
+            icon: const Icon(Icons.replay),
           ),
           IconButton(
-            onPressed: _isSaving ? null : _saveLocalDraft,
-            tooltip: 'Simpan Draft di HP',
-            icon: _isSaving
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.save_outlined),
-          ),
-          IconButton(
-            onPressed: _isExporting ? null : _exportVideo,
             tooltip: 'Export MP4',
-            icon: const Icon(Icons.file_download_outlined),
+            onPressed: _isExporting ? null : _exportVideo,
+            icon: const Icon(Icons.download_rounded),
           ),
         ],
       ),
       body: Column(
         children: [
+          // Area Live Preview
           Expanded(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: AspectRatio(
-                  aspectRatio: _config.numericAspectRatio,
-                  child: RepaintBoundary(
-                    key: _canvasKey,
-                    child: AnimatedBuilder(
-                      animation: _controller,
-                      builder: (_, __) => _buildCanvas(_controller.value),
-                    ),
-                  ),
+            flex: 5,
+            child: Container(
+              width: double.infinity,
+              color: Colors.black87,
+              alignment: Alignment.center,
+              padding: const EdgeInsets.all(16),
+              child: AspectRatio(
+                aspectRatio: _config.isLandscape ? 16 / 9 : 9 / 16,
+                child: RepaintBoundary(
+                  key: _previewBoundaryKey,
+                  child: _buildCanvas(),
                 ),
               ),
             ),
           ),
-          Container(
-            height: MediaQuery.of(context).size.height * 0.44,
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _headlineCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Headline',
-                            isDense: true,
-                          ),
-                          onChanged: (v) => setState(
-                            () => _config = _config.copyWith(headline: v),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton.tonalIcon(
-                        onPressed: _pickScreenshot,
-                        icon: const Icon(Icons.image_outlined, size: 18),
-                        label: const Text('Screenshot'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _subCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Subheadline',
-                      isDense: true,
-                    ),
-                    onChanged: (v) => setState(
-                      () => _config = _config.copyWith(subheadline: v),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
 
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      SegmentedButton<VideoAspectRatio>(
-                        segments: const [
-                          ButtonSegment(
-                            value: VideoAspectRatio.portrait9x16,
-                            icon: Icon(Icons.stay_current_portrait, size: 16),
-                            label: Text('9:16'),
-                          ),
-                          ButtonSegment(
-                            value: VideoAspectRatio.landscape16x9,
-                            icon: Icon(Icons.stay_current_landscape, size: 16),
-                            label: Text('16:9'),
-                          ),
-                        ],
-                        selected: {_config.aspectRatio},
-                        onSelectionChanged: (sel) => setState(
-                          () => _config = _config.copyWith(aspectRatio: sel.first),
-                        ),
-                      ),
-                      DropdownMenu<MockupType>(
-                        initialSelection: _config.mockupType,
-                        label: const Text('Mockup Device'),
-                        dropdownMenuEntries: const [
-                          DropdownMenuEntry(
-                            value: MockupType.iphonePro,
-                            label: 'HP: iPhone Pro',
-                          ),
-                          DropdownMenuEntry(
-                            value: MockupType.androidModern,
-                            label: 'HP: Android',
-                          ),
-                          DropdownMenuEntry(
-                            value: MockupType.minimal,
-                            label: 'HP: Minimal',
-                          ),
-                          DropdownMenuEntry(
-                            value: MockupType.macbookPro,
-                            label: 'Desktop: MacBook Pro',
-                          ),
-                          DropdownMenuEntry(
-                            value: MockupType.desktopBrowser,
-                            label: 'Desktop: Browser Window',
-                          ),
-                        ],
-                        onSelected: (v) {
-                          if (v != null) {
-                            setState(() {
-                              final autoRatio = (v == MockupType.macbookPro ||
-                                      v == MockupType.desktopBrowser)
-                                  ? VideoAspectRatio.landscape16x9
-                                  : VideoAspectRatio.portrait9x16;
-                              _config = _config.copyWith(
-                                mockupType: v,
-                                aspectRatio: autoRatio,
-                              );
-                            });
-                          }
-                        },
-                      ),
-                      DropdownMenu<MockupAnimation>(
-                        initialSelection: _config.mockupAnimation,
-                        label: const Text('Animasi Device'),
-                        dropdownMenuEntries: const [
-                          DropdownMenuEntry(value: MockupAnimation.none, label: 'Diam'),
-                          DropdownMenuEntry(value: MockupAnimation.fade, label: 'Fade'),
-                          DropdownMenuEntry(value: MockupAnimation.slideUp, label: 'Slide Up'),
-                          DropdownMenuEntry(value: MockupAnimation.zoom, label: 'Zoom'),
-                          DropdownMenuEntry(value: MockupAnimation.floatIdle, label: 'Floating'),
-                          DropdownMenuEntry(value: MockupAnimation.tilt3d, label: '3D Tilt'),
-                        ],
-                        onSelected: (v) {
-                          if (v != null) {
-                            setState(() => _config = _config.copyWith(mockupAnimation: v));
-                            _controller.repeat();
-                          }
-                        },
-                      ),
-                      DropdownMenu<TextAnimation>(
-                        initialSelection: _config.textAnimation,
-                        label: const Text('Animasi Teks'),
-                        dropdownMenuEntries: const [
-                          DropdownMenuEntry(value: TextAnimation.none, label: 'Diam'),
-                          DropdownMenuEntry(value: TextAnimation.fade, label: 'Fade'),
-                          DropdownMenuEntry(value: TextAnimation.slideUp, label: 'Slide Up'),
-                          DropdownMenuEntry(value: TextAnimation.pop, label: 'Pop'),
-                          DropdownMenuEntry(value: TextAnimation.typewriter, label: 'Typewriter'),
-                        ],
-                        onSelected: (v) {
-                          if (v != null) {
-                            setState(() => _config = _config.copyWith(textAnimation: v));
-                            _controller.repeat();
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-
-                  Row(
-                    children: [
-                      Text(
-                        'Durasi: ${(_config.durationMs / 1000).toStringAsFixed(0)} dtk',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          value: (_config.durationMs / 1000).clamp(2, 10),
-                          min: 2,
-                          max: 10,
-                          divisions: 8,
-                          label: '${(_config.durationMs / 1000).round()} dtk',
-                          onChanged: (sec) {
-                            final newMs = sec.round() * 1000;
-                            setState(() => _config = _config.copyWith(durationMs: newMs));
-                            _controller.duration = Duration(milliseconds: newMs);
-                            _controller.repeat();
-                          },
-                        ),
-                      ),
-                      ChoiceChip(
-                        label: const Text('30fps'),
-                        selected: _config.fps == 30,
-                        onSelected: (_) =>
-                            setState(() => _config = _config.copyWith(fps: 30)),
-                      ),
-                      const SizedBox(width: 6),
-                      ChoiceChip(
-                        label: const Text('60fps'),
-                        selected: _config.fps == 60,
-                        onSelected: (_) =>
-                            setState(() => _config = _config.copyWith(fps: 60)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      SegmentedButton<BgType>(
-                        segments: const [
-                          ButtonSegment(value: BgType.solid, label: Text('Solid')),
-                          ButtonSegment(value: BgType.gradient, label: Text('Gradasi')),
-                        ],
-                        selected: {_config.bgType},
-                        onSelectionChanged: (sel) => setState(
-                          () => _config = _config.copyWith(bgType: sel.first),
-                        ),
-                      ),
-                      if (_config.bgType == BgType.gradient)
-                        DropdownMenu<BgDirection>(
-                          initialSelection: _config.bgDirection,
-                          label: const Text('Arah'),
-                          dropdownMenuEntries: const [
-                            DropdownMenuEntry(value: BgDirection.diagonal, label: 'Diagonal'),
-                            DropdownMenuEntry(value: BgDirection.vertical, label: 'Vertikal'),
-                            DropdownMenuEntry(value: BgDirection.horizontal, label: 'Horizontal'),
-                          ],
-                          onSelected: (v) {
-                            if (v != null) {
-                              setState(
-                                () => _config = _config.copyWith(bgDirection: v),
-                              );
-                            }
-                          },
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      _ColorChip(
-                        label: _config.bgType == BgType.gradient ? 'BG Awal' : 'Background',
-                        color: _config.bgColor,
-                        onTap: () => _pickColor(
-                          'Warna Background Utama',
-                          _config.bgColor,
-                          (c) => setState(() => _config = _config.copyWith(bgColor: c)),
-                        ),
-                      ),
-                      if (_config.bgType == BgType.gradient)
-                        _ColorChip(
-                          label: 'BG Akhir',
-                          color: _config.bgColorEnd,
-                          onTap: () => _pickColor(
-                            'Warna Gradasi Akhir',
-                            _config.bgColorEnd,
-                            (c) => setState(() => _config = _config.copyWith(bgColorEnd: c)),
-                          ),
-                        ),
-                      _ColorChip(
-                        label: 'Warna Device',
-                        color: _config.deviceColor,
-                        onTap: () => _pickColor(
-                          'Warna Frame Device',
-                          _config.deviceColor,
-                          (c) => setState(() => _config = _config.copyWith(deviceColor: c)),
-                        ),
-                      ),
-                      _ColorChip(
-                        label: 'Warna Teks',
-                        color: _config.textColor,
-                        onTap: () => _pickColor(
-                          'Warna Teks',
-                          _config.textColor,
-                          (c) => setState(() => _config = _config.copyWith(textColor: c)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCanvas(double t) {
-    final enterT = Curves.easeOutCubic.transform((t / 0.35).clamp(0.0, 1.0));
-    final textT = Curves.easeOutBack.transform(((t - 0.1) / 0.35).clamp(0.0, 1.0));
-    final isLandscape = _config.aspectRatio == VideoAspectRatio.landscape16x9;
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        decoration: _config.backgroundDecoration,
-        padding: EdgeInsets.symmetric(
-          horizontal: isLandscape ? 20 : 18,
-          vertical: isLandscape ? 14 : 24,
-        ),
-        child: Column(
-          children: [
-            _buildAnimatedText(textT, t, compact: isLandscape),
-            SizedBox(height: isLandscape ? 10 : 18),
-            Expanded(
-              child: Center(child: _buildAnimatedDevice(enterT, t)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAnimatedText(double textT, double rawT, {bool compact = false}) {
-    final clampedOpacity = textT.clamp(0.0, 1.0);
-    String displayHeadline = _config.headline;
-
-    if (_config.textAnimation == TextAnimation.typewriter) {
-      final progress = (rawT / 0.45).clamp(0.0, 1.0);
-      final count = (displayHeadline.length * progress).floor();
-      displayHeadline = displayHeadline.substring(0, count);
-    }
-
-    final textBlock = Column(
-      children: [
-        Text(
-          displayHeadline,
-          textAlign: TextAlign.center,
-          maxLines: compact ? 1 : 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: _config.textColor,
-            fontSize: compact ? 14 : 16,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          _config.subheadline,
-          textAlign: TextAlign.center,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: _config.textColor.withValues(alpha: 0.8),
-            fontSize: compact ? 9 : 10,
-          ),
-        ),
-      ],
-    );
-
-    return switch (_config.textAnimation) {
-      TextAnimation.none || TextAnimation.typewriter => textBlock,
-      TextAnimation.fade => Opacity(opacity: clampedOpacity, child: textBlock),
-      TextAnimation.slideUp => Opacity(
-          opacity: clampedOpacity,
-          child: Transform.translate(
-            offset: Offset(0, 18 * (1 - clampedOpacity)),
-            child: textBlock,
-          ),
-        ),
-      TextAnimation.pop => Transform.scale(scale: 0.6 + 0.4 * textT, child: textBlock),
-    };
-  }
-
-  Widget _buildAnimatedDevice(double enterT, double rawT) {
-    final frame = switch (_config.mockupType) {
-      MockupType.macbookPro => _buildMacbookFrame(),
-      MockupType.desktopBrowser => _buildDesktopBrowserFrame(),
-      _ => _buildPhoneFrame(),
-    };
-
-    return switch (_config.mockupAnimation) {
-      MockupAnimation.none => frame,
-      MockupAnimation.fade => Opacity(opacity: enterT, child: frame),
-      MockupAnimation.slideUp => Opacity(
-          opacity: enterT,
-          child: Transform.translate(
-            offset: Offset(0, 36 * (1 - enterT)),
-            child: frame,
-          ),
-        ),
-      MockupAnimation.zoom => Transform.scale(scale: 0.72 + 0.28 * enterT, child: frame),
-      MockupAnimation.floatIdle => Transform.translate(
-          offset: Offset(0, math.sin(rawT * 2 * math.pi) * 7),
-          child: frame,
-        ),
-      MockupAnimation.tilt3d => Transform(
-          alignment: Alignment.center,
-          transform: Matrix4.identity()
-            ..setEntry(3, 2, 0.0015)
-            ..rotateY(math.sin(rawT * 2 * math.pi) * (_config.isDesktopMockup ? 0.18 : 0.28))
-            ..rotateX(0.06),
-          child: frame,
-        ),
-    };
-  }
-
-  Widget _buildScreenshotContent({required bool isDesktop}) {
-    if (_config.localImagePath != null) {
-      return Image.file(
-        File(_config.localImagePath!),
-        width: double.infinity,
-        height: double.infinity,
-        fit: BoxFit.cover,
-      );
-    }
-
-    return Container(
-      color: Colors.white.withValues(alpha: 0.08),
-      alignment: Alignment.center,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            isDesktop ? Icons.laptop_mac_rounded : Icons.phone_android_rounded,
-            color: Colors.white54,
-            size: 32,
-          ),
-          const SizedBox(height: 4),
-          Text(
-            isDesktop ? 'Upload Screenshot Web/Desktop' : 'Upload Screenshot HP',
-            style: const TextStyle(color: Colors.white54, fontSize: 9),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPhoneFrame() {
-    final radius = switch (_config.mockupType) {
-      MockupType.iphonePro => 26.0,
-      MockupType.androidModern => 16.0,
-      _ => 10.0,
-    };
-
-    return AspectRatio(
-      aspectRatio: 9 / 19.5,
-      child: Container(
-        padding: EdgeInsets.all(_config.mockupType == MockupType.minimal ? 3 : 7),
-        decoration: BoxDecoration(
-          color: _config.deviceColor,
-          borderRadius: BorderRadius.circular(radius),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.35),
-              blurRadius: 18,
-              offset: const Offset(0, 10),
-            ),
-          ],
-        ),
-        child: Stack(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(radius - 5),
-              child: _buildScreenshotContent(isDesktop: false),
-            ),
-            if (_config.mockupType == MockupType.iphonePro)
-              Align(
-                alignment: Alignment.topCenter,
-                child: Container(
-                  margin: const EdgeInsets.only(top: 6),
-                  width: 38,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    color: Colors.black,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMacbookFrame() {
-    return AspectRatio(
-      aspectRatio: 16 / 10.4,
-      child: Column(
-        children: [
+          // Area Kontrol Editor
           Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Container(
-                padding: const EdgeInsets.all(5),
-                decoration: BoxDecoration(
-                  color: _config.deviceColor,
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.15),
-                    width: 0.8,
+            flex: 6,
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                // Input Teks & Screenshot
+                TextField(
+                  controller: _headlineController,
+                  decoration: const InputDecoration(
+                    labelText: 'Headline',
+                    border: OutlineInputBorder(),
+                    isDense: true,
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.35),
-                      blurRadius: 16,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
+                  onChanged: (v) => _updateConfig(_config.copyWith(headline: v)),
                 ),
-                child: Stack(
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _subheadlineController,
+                  decoration: const InputDecoration(
+                    labelText: 'Subheadline',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  onChanged: (v) =>
+                      _updateConfig(_config.copyWith(subheadline: v)),
+                ),
+                const SizedBox(height: 10),
+                ElevatedButton.icon(
+                  onPressed: _pickScreenshot,
+                  icon: const Icon(Icons.photo_library_outlined),
+                  label: Text(
+                    _config.imagePath == null
+                        ? 'Pilih Screenshot dari Galeri'
+                        : 'Ganti Screenshot',
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+                // Rasio Video & Mockup Device
+                Row(
                   children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(5),
-                      child: _buildScreenshotContent(isDesktop: true),
+                    const Text(
+                      'Rasio:',
+                      style: TextStyle(fontWeight: FontWeight.w600),
                     ),
-                    Align(
-                      alignment: Alignment.topCenter,
-                      child: Container(
-                        width: 24,
-                        height: 5,
-                        decoration: const BoxDecoration(
-                          color: Colors.black,
-                          borderRadius: BorderRadius.vertical(
-                            bottom: Radius.circular(4),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('9:16 (HP)'),
+                      selected: !_config.isLandscape,
+                      onSelected: (_) =>
+                          _updateConfig(_config.copyWith(isLandscape: false)),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('16:9 (Desktop)'),
+                      selected: _config.isLandscape,
+                      onSelected: (_) =>
+                          _updateConfig(_config.copyWith(isLandscape: true)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: DeviceType.values.map((type) {
+                    return ChoiceChip(
+                      label: Text(type.label),
+                      selected: _config.deviceType == type,
+                      onSelected: (_) {
+                        final autoLandscape = _isDesktopDevice(type);
+                        _updateConfig(_config.copyWith(
+                          deviceType: type,
+                          isLandscape: autoLandscape,
+                        ));
+                      },
+                    );
+                  }).toList(),
+                ),
+
+                const SizedBox(height: 16),
+                // Animasi Device & Teks
+                DropdownButtonFormField<DeviceAnimation>(
+                  value: _config.deviceAnimation,
+                  decoration: const InputDecoration(
+                    labelText: 'Animasi Device',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: DeviceAnimation.values
+                      .map((a) => DropdownMenuItem(
+                            value: a,
+                            child: Text(a.label),
+                          ))
+                      .toList(),
+                  onChanged: (a) {
+                    if (a != null) {
+                      _updateConfig(_config.copyWith(deviceAnimation: a));
+                      _replayAnimation();
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<TextAnimation>(
+                  value: _config.textAnimation,
+                  decoration: const InputDecoration(
+                    labelText: 'Animasi Teks',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: TextAnimation.values
+                      .map((a) => DropdownMenuItem(
+                            value: a,
+                            child: Text(a.label),
+                          ))
+                      .toList(),
+                  onChanged: (a) {
+                    if (a != null) {
+                      _updateConfig(_config.copyWith(textAnimation: a));
+                      _replayAnimation();
+                    }
+                  },
+                ),
+
+                const SizedBox(height: 16),
+                // Background Solid / Gradasi
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Background Gradasi'),
+                  value: _config.useGradient,
+                  onChanged: (val) =>
+                      _updateConfig(_config.copyWith(useGradient: val)),
+                ),
+                if (_config.useGradient)
+                  Wrap(
+                    spacing: 6,
+                    children: GradientDirection.values.map((d) {
+                      return ChoiceChip(
+                        label: Text(d.label),
+                        selected: _config.gradientDirection == d,
+                        onSelected: (_) => _updateConfig(
+                          _config.copyWith(gradientDirection: d),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _colorChip(
+                      label: 'BG Awal',
+                      color: Color(_config.bgColorStart),
+                      onTap: () => _pickColor(
+                        title: 'Pilih BG Awal',
+                        current: Color(_config.bgColorStart),
+                        onSelected: (c) => _updateConfig(
+                          _config.copyWith(bgColorStart: c.toARGB32()),
+                        ),
+                      ),
+                    ),
+                    if (_config.useGradient)
+                      _colorChip(
+                        label: 'BG Akhir',
+                        color: Color(_config.bgColorEnd),
+                        onTap: () => _pickColor(
+                          title: 'Pilih BG Akhir',
+                          current: Color(_config.bgColorEnd),
+                          onSelected: (c) => _updateConfig(
+                            _config.copyWith(bgColorEnd: c.toARGB32()),
                           ),
+                        ),
+                      ),
+                    _colorChip(
+                      label: 'Frame Device',
+                      color: Color(_config.frameColor),
+                      onTap: () => _pickColor(
+                        title: 'Pilih Warna Frame',
+                        current: Color(_config.frameColor),
+                        onSelected: (c) => _updateConfig(
+                          _config.copyWith(frameColor: c.toARGB32()),
+                        ),
+                      ),
+                    ),
+                    _colorChip(
+                      label: 'Teks',
+                      color: Color(_config.textColor),
+                      onTap: () => _pickColor(
+                        title: 'Pilih Warna Teks',
+                        current: Color(_config.textColor),
+                        onSelected: (c) => _updateConfig(
+                          _config.copyWith(textColor: c.toARGB32()),
                         ),
                       ),
                     ),
                   ],
                 ),
-              ),
-            ),
-          ),
-          Container(
-            height: 8,
-            decoration: BoxDecoration(
-              color: Color.lerp(_config.deviceColor, Colors.white, 0.22),
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(2),
-                bottom: Radius.circular(8),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.4),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
+
+                const SizedBox(height: 16),
+                // Durasi (2–60 detik) & FPS
+                Row(
+                  children: [
+                    Text(
+                      'Durasi: ${(_config.durationMs / 1000).toStringAsFixed(0)} dtk',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: (_config.durationMs / 1000).clamp(2, 60),
+                        min: 2,
+                        max: 60,
+                        divisions: 58,
+                        label: '${(_config.durationMs / 1000).round()} dtk',
+                        onChanged: (sec) {
+                          final newMs = sec.round() * 1000;
+                          _updateConfig(_config.copyWith(durationMs: newMs));
+                          _controller.duration = Duration(milliseconds: newMs);
+                          _controller.repeat();
+                        },
+                      ),
+                    ),
+                    ChoiceChip(
+                      label: const Text('30fps'),
+                      selected: _config.fps == 30,
+                      onSelected: (_) =>
+                          _updateConfig(_config.copyWith(fps: 30)),
+                    ),
+                    const SizedBox(width: 4),
+                    ChoiceChip(
+                      label: const Text('60fps'),
+                      selected: _config.fps == 60,
+                      onSelected: (_) =>
+                          _updateConfig(_config.copyWith(fps: 60)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Tips: Untuk durasi 30–60 detik, disarankan pakai 30fps agar render lebih cepat dan hemat ruang penyimpanan sementara.',
+                  style: TextStyle(fontSize: 11, color: Colors.grey[600]),
                 ),
               ],
             ),
-            child: Center(
-              child: Container(
-                width: 34,
-                height: 3,
-                decoration: BoxDecoration(
-                  color: Colors.black26,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildDesktopBrowserFrame() {
-    return AspectRatio(
-      aspectRatio: 16 / 10,
-      child: Container(
-        decoration: BoxDecoration(
-          color: _config.deviceColor,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.16),
-            width: 0.8,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.35),
-              blurRadius: 18,
-              offset: const Offset(0, 10),
+  Widget _colorChip({
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return ActionChip(
+      avatar: CircleAvatar(backgroundColor: color, radius: 10),
+      label: Text(label),
+      onPressed: onTap,
+    );
+  }
+
+  Widget _buildCanvas() {
+    final bgDecoration = _config.useGradient
+        ? BoxDecoration(
+            gradient: LinearGradient(
+              begin: _gradientBegin(_config.gradientDirection),
+              end: _gradientEnd(_config.gradientDirection),
+              colors: [
+                Color(_config.bgColorStart),
+                Color(_config.bgColorEnd),
+              ],
             ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(9),
+          )
+        : BoxDecoration(color: Color(_config.bgColorStart));
+
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final t = _controller.value;
+        return Container(
+          decoration: bgDecoration,
+          padding: EdgeInsets.symmetric(
+            horizontal: _config.isLandscape ? 28 : 20,
+            vertical: _config.isLandscape ? 20 : 28,
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _buildAnimatedText(t),
+              const SizedBox(height: 16),
+              Expanded(child: Center(child: _buildAnimatedDevice(t))),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildAnimatedText(double t) {
+    final textColor = Color(_config.textColor);
+    final headline = _config.headline;
+    final subheadline = _config.subheadline;
+
+    double opacity = 1.0;
+    double offsetY = 0.0;
+    double scale = 1.0;
+    String shownHeadline = headline;
+
+    final enterT = Curves.easeOutCubic.transform((t / 0.25).clamp(0.0, 1.0));
+
+    switch (_config.textAnimation) {
+      case TextAnimation.none:
+        break;
+      case TextAnimation.fade:
+        opacity = enterT;
+        break;
+      case TextAnimation.slideUp:
+        opacity = enterT;
+        offsetY = (1 - enterT) * 20;
+        break;
+      case TextAnimation.pop:
+        opacity = enterT;
+        scale = 0.8 + (enterT * 0.2);
+        break;
+      case TextAnimation.typewriter:
+        final chars = (headline.length * enterT).round().clamp(0, headline.length);
+        shownHeadline = headline.substring(0, chars);
+        break;
+    }
+
+    return Opacity(
+      opacity: opacity,
+      child: Transform.translate(
+        offset: Offset(0, offsetY),
+        child: Transform.scale(
+          scale: scale,
           child: Column(
             children: [
-              Container(
-                height: 16,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                color: _config.deviceColor,
-                child: Row(
-                  children: [
-                    const _TrafficDot(Color(0xFFFF5F56)),
-                    const SizedBox(width: 4),
-                    const _TrafficDot(Color(0xFFFFBD2E)),
-                    const SizedBox(width: 4),
-                    const _TrafficDot(Color(0xFF27C93F)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Container(
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.25),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ),
-                    ),
-                  ],
+              Text(
+                shownHeadline,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: textColor,
+                  fontSize: _config.isLandscape ? 22 : 20,
+                  fontWeight: FontWeight.bold,
                 ),
               ),
-              Expanded(child: _buildScreenshotContent(isDesktop: true)),
+              if (subheadline.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  subheadline,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: textColor.withValues(alpha: 0.85),
+                    fontSize: _config.isLandscape ? 13 : 12,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
       ),
     );
   }
-}
 
-class _TrafficDot extends StatelessWidget {
-  final Color color;
-  const _TrafficDot(this.color);
+  Widget _buildAnimatedDevice(double t) {
+    final enterT = Curves.easeOutCubic.transform((t / 0.3).clamp(0.0, 1.0));
+    double opacity = 1.0;
+    double offsetY = 0.0;
+    double scale = 1.0;
+    double tiltY = 0.0;
 
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 5,
-      height: 5,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    switch (_config.deviceAnimation) {
+      case DeviceAnimation.none:
+        break;
+      case DeviceAnimation.fade:
+        opacity = enterT;
+        break;
+      case DeviceAnimation.slideUp:
+        opacity = enterT;
+        offsetY = (1 - enterT) * 32;
+        break;
+      case DeviceAnimation.zoom:
+        opacity = enterT;
+        scale = 0.82 + (enterT * 0.18);
+        break;
+      case DeviceAnimation.floating:
+        offsetY = math.sin(t * math.pi * 2) * 8;
+        break;
+      case DeviceAnimation.tilt3D:
+        tiltY = math.sin(t * math.pi * 2) * 0.18;
+        break;
+    }
+
+    final matrix = Matrix4.identity()
+      ..setEntry(3, 2, 0.001)
+      ..rotateY(tiltY);
+
+    return Opacity(
+      opacity: opacity,
+      child: Transform(
+        alignment: Alignment.center,
+        transform: matrix,
+        child: Transform.translate(
+          offset: Offset(0, offsetY),
+          child: Transform.scale(
+            scale: scale,
+            child: _buildDeviceMockup(),
+          ),
+        ),
+      ),
     );
   }
-}
 
-class _ColorChip extends StatelessWidget {
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
+  Widget _buildDeviceMockup() {
+    final frameColor = Color(_config.frameColor);
+    final screenContent = _config.imagePath != null &&
+            File(_config.imagePath!).existsSync()
+        ? Image.file(
+            File(_config.imagePath!),
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+          )
+        : Container(
+            color: Colors.grey.shade900,
+            alignment: Alignment.center,
+            child: const Icon(
+              Icons.image_outlined,
+              color: Colors.white54,
+              size: 40,
+            ),
+          );
 
-  const _ColorChip({
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
+    if (_config.deviceType == DeviceType.macbookPro) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: AspectRatio(
+              aspectRatio: 16 / 10,
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: frameColor,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(10),
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: Stack(
+                    children: [
+                      screenContent,
+                      Align(
+                        alignment: Alignment.topCenter,
+                        child: Container(
+                          width: 34,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: frameColor,
+                            borderRadius: const BorderRadius.vertical(
+                              bottom: Radius.circular(4),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Container(
+            height: 8,
+            width: 240,
+            decoration: BoxDecoration(
+              color: frameColor.withValues(alpha: 0.9),
+              borderRadius: const BorderRadius.vertical(
+                bottom: Radius.circular(6),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
 
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          border: Border.all(color: Theme.of(context).dividerColor),
-          borderRadius: BorderRadius.circular(12),
+    if (_config.deviceType == DeviceType.desktopBrowser) {
+      return AspectRatio(
+        aspectRatio: 16 / 10,
+        child: Container(
+          decoration: BoxDecoration(
+            color: frameColor,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Row(
+                  children: const [
+                    CircleAvatar(radius: 4, backgroundColor: Colors.redAccent),
+                    SizedBox(width: 5),
+                    CircleAvatar(radius: 4, backgroundColor: Colors.amber),
+                    SizedBox(width: 5),
+                    CircleAvatar(radius: 4, backgroundColor: Colors.green),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    bottom: Radius.circular(10),
+                  ),
+                  child: screenContent,
+                ),
+              ),
+            ],
+          ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircleAvatar(radius: 9, backgroundColor: color),
-            const SizedBox(width: 6),
-            Text(label, style: const TextStyle(fontSize: 12)),
-          ],
+      );
+    }
+
+    // Mockup HP (iPhone Pro, Android Modern, Minimal)
+    final double borderWidth = _config.deviceType == DeviceType.minimal ? 3 : 6;
+    final double radius = _config.deviceType == DeviceType.androidModern ? 18 : 26;
+
+    return AspectRatio(
+      aspectRatio: 9 / 19.5,
+      child: Container(
+        padding: EdgeInsets.all(borderWidth),
+        decoration: BoxDecoration(
+          color: frameColor,
+          borderRadius: BorderRadius.circular(radius),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(radius - borderWidth),
+          child: Stack(
+            children: [
+              screenContent,
+              if (_config.deviceType == DeviceType.iphonePro)
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 6),
+                    width: 44,
+                    height: 11,
+                    decoration: BoxDecoration(
+                      color: frameColor,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
