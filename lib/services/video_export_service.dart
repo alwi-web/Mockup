@@ -44,6 +44,7 @@ class VideoExportService {
     required void Function(double progress, String status) onProgress,
     List<SceneAudioClip> audioClips = const [],
     BackgroundMusic? music,
+    List<int> cutsMs = const [],
   }) async {
     final tempDir = await getTemporaryDirectory();
     final sessionId = DateTime.now().millisecondsSinceEpoch;
@@ -105,6 +106,7 @@ class VideoExportService {
         targetHeight: targetHeight,
         audioClips: audioClips,
         music: music,
+        cutsMs: cutsMs,
         onProgress: onProgress,
       );
     } finally {
@@ -125,6 +127,7 @@ class VideoExportService {
     required void Function(double progress, String status) onProgress,
     List<SceneAudioClip> audioClips = const [],
     BackgroundMusic? music,
+    List<int> cutsMs = const [],
   }) async {
     final tempDir = await getTemporaryDirectory();
     final sessionId = DateTime.now().millisecondsSinceEpoch;
@@ -175,6 +178,7 @@ class VideoExportService {
         targetHeight: targetHeight,
         audioClips: audioClips,
         music: music,
+        cutsMs: cutsMs,
         onProgress: onProgress,
       );
     } finally {
@@ -202,12 +206,24 @@ class VideoExportService {
     required int targetHeight,
     required List<SceneAudioClip> audioClips,
     BackgroundMusic? music,
+    List<int> cutsMs = const [],
     required void Function(double progress, String status) onProgress,
   }) async {
     onProgress(0.85, 'Menggabungkan frame & suara menjadi MP4...');
 
     final validAudio =
         audioClips.where((c) => File(c.filePath).existsSync()).toList();
+
+    // Fade singkat di setiap pergantian scene.
+    final fades = StringBuffer();
+    for (final ms in cutsMs) {
+      final cut = ms / 1000;
+      final before = (cut - 0.25).toStringAsFixed(2);
+      final at = cut.toStringAsFixed(2);
+      final after = (cut + 0.25).toStringAsFixed(2);
+      fades.write(",fade=t=out:st=$before:d=0.25:enable='between(t,$before,$at)'"
+          ",fade=t=in:st=$at:d=0.25:enable='between(t,$at,$after)'");
+    }
 
     final args = <String>[
       '-y',
@@ -219,7 +235,7 @@ class VideoExportService {
 
     if (validAudio.isEmpty && !hasMusic) {
       args.addAll([
-        '-vf "scale=$targetWidth:$targetHeight:force_original_aspect_ratio=decrease,pad=$targetWidth:$targetHeight:(ow-iw)/2:(oh-ih)/2:color=#0B1628"',
+        '-vf "scale=$targetWidth:$targetHeight:force_original_aspect_ratio=decrease,pad=$targetWidth:$targetHeight:(ow-iw)/2:(oh-ih)/2:color=#0B1628$fades"',
         '-c:v libx264',
         '-level:v 4.2',
         '-pix_fmt yuv420p',
@@ -284,7 +300,7 @@ class VideoExportService {
         '-filter_complex "${filters.join(';')}"',
         '-map 0:v',
         '-map "[aout]"',
-        '-vf "scale=$targetWidth:$targetHeight:force_original_aspect_ratio=decrease,pad=$targetWidth:$targetHeight:(ow-iw)/2:(oh-ih)/2:color=#0B1628"',
+        '-vf "scale=$targetWidth:$targetHeight:force_original_aspect_ratio=decrease,pad=$targetWidth:$targetHeight:(ow-iw)/2:(oh-ih)/2:color=#0B1628$fades"',
         '-c:v libx264',
         '-level:v 4.2',
         '-pix_fmt yuv420p',

@@ -270,6 +270,8 @@ class PromoConfig {
   final String musicPath; // '' = tanpa musik
   final double musicVolume;
   final bool autoDuration;
+  final bool transition; // fade antar-scene
+  final String ctaText; // tombol ajakan di scene terakhir
 
   const PromoConfig({
     this.scenes = const [
@@ -304,6 +306,8 @@ class PromoConfig {
     this.musicPath = '',
     this.musicVolume = 0.25,
     this.autoDuration = true,
+    this.transition = true,
+    this.ctaText = '',
   });
 
   int get totalDurationSec {
@@ -334,6 +338,8 @@ class PromoConfig {
     String? musicPath,
     double? musicVolume,
     bool? autoDuration,
+    bool? transition,
+    String? ctaText,
   }) {
     return PromoConfig(
       scenes: scenes ?? this.scenes,
@@ -349,6 +355,8 @@ class PromoConfig {
       musicPath: musicPath ?? this.musicPath,
       musicVolume: musicVolume ?? this.musicVolume,
       autoDuration: autoDuration ?? this.autoDuration,
+      transition: transition ?? this.transition,
+      ctaText: ctaText ?? this.ctaText,
     );
   }
 
@@ -397,6 +405,8 @@ class PromoConfig {
         'musicPath': musicPath,
         'musicVolume': musicVolume,
         'autoDuration': autoDuration,
+        'transition': transition,
+        'ctaText': ctaText,
       };
 
   String toJson() => jsonEncode(toMap());
@@ -469,6 +479,8 @@ class PromoConfig {
       musicPath: (map['musicPath'] as String?) ?? '',
       musicVolume: ((map['musicVolume'] as num?) ?? 0.25).toDouble(),
       autoDuration: (map['autoDuration'] as bool?) ?? true,
+      transition: (map['transition'] as bool?) ?? true,
+      ctaText: (map['ctaText'] as String?) ?? '',
     );
   }
 }

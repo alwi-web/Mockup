@@ -290,6 +290,17 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     _updateConfig(_config.copyWith(scenes: list), updateDuration: true);
   }
 
+  List<int> get _sceneCutsMs {
+    if (!_config.transition) return const [];
+    final cuts = <int>[];
+    var elapsed = 0;
+    for (final scene in _config.scenes.take(_config.scenes.length - 1)) {
+      elapsed += scene.durationSec * 1000;
+      cuts.add(elapsed);
+    }
+    return cuts;
+  }
+
   BackgroundMusic? get _backgroundMusic => _config.musicPath.isEmpty
       ? null
       : BackgroundMusic(
@@ -558,6 +569,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         isLandscape: _isLandscape,
         audioClips: generatedClips,
         music: _backgroundMusic,
+        cutsMs: _sceneCutsMs,
         onProgress: (progress, status) {
           if (!mounted) return;
           _exportProgress = progress;
@@ -627,6 +639,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     String hex(Color c) =>
         '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2)}';
     return {
+      'cta': index == _config.scenes.length - 1 ? _config.ctaText.trim() : '',
       'bg': {'from': hex(from), 'to': hex(to), 'dir': dir.name},
       'headline': scene.headline,
       'subheadline': scene.subheadline,
@@ -707,6 +720,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         isLandscape: _isLandscape,
         audioClips: generatedClips,
         music: _backgroundMusic,
+        cutsMs: _sceneCutsMs,
         onProgress: (progress, status) {
           if (!mounted) return;
           _exportProgress = progress;
@@ -1820,6 +1834,26 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
+          title: const Text('Transisi fade antar-scene'),
+          subtitle: const Text('Terlihat di hasil export',
+              style: TextStyle(fontSize: 11)),
+          value: _config.transition,
+          onChanged: (val) =>
+              _updateConfig(_config.copyWith(transition: val)),
+        ),
+        TextFormField(
+          initialValue: _config.ctaText,
+          maxLength: 40,
+          decoration: const InputDecoration(
+            labelText: 'Tombol ajakan (scene terakhir)',
+            hintText: 'Contoh: Download sekarang',
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+          onChanged: (v) => _updateConfig(_config.copyWith(ctaText: v)),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
           title: const Text('Durasi ikut narasi'),
           subtitle: const Text(
             'Saat export, scene dipanjangkan bila voiceover belum selesai',
@@ -1904,7 +1938,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             final textOnLeft = effectiveLayout == SceneLayout.textLeft;
             final baseTiltDirection = textOnLeft ? -1.0 : 1.0;
 
-            return Container(
+            final cta = sceneIdx == _config.scenes.length - 1
+                ? _config.ctaText.trim()
+                : '';
+
+            final canvas = Container(
               width: w,
               height: h,
               decoration: _config.decorationFor(sceneIdx),
@@ -1985,6 +2023,40 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                         ),
                       ],
                     ),
+            );
+            if (cta.isEmpty) return canvas;
+
+            return Stack(
+              children: [
+                canvas,
+                Positioned(
+                  left: w * 0.05,
+                  right: w * 0.05,
+                  bottom: h * 0.04,
+                  child: Center(
+                    child: Container(
+                      padding: EdgeInsets.symmetric(
+                          horizontal: w * 0.04, vertical: w * 0.015),
+                      decoration: BoxDecoration(
+                        color: _config.textColor,
+                        borderRadius: BorderRadius.circular(w),
+                      ),
+                      child: Text(
+                        cta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: _config.textColor.computeLuminance() > 0.5
+                              ? Colors.black
+                              : Colors.white,
+                          fontSize: w * 0.032,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             );
           },
         );
