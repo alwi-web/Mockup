@@ -27,9 +27,11 @@ jobs:
 
       - name: Generate Android platform files if missing
         run: |
+          cp pubspec.yaml /tmp/pubspec.yaml.bak
           if [ ! -d "android" ]; then
             flutter create . --platforms=android --project-name promo_video_studio
           fi
+          mv /tmp/pubspec.yaml.bak pubspec.yaml
 
       - name: Ensure Android minSdk >= 24 (required by FFmpeg)
         run: |
@@ -41,7 +43,10 @@ jobs:
           fi
 
       - name: Install dependencies
-        run: flutter pub get
+        run: |
+          rm -rf .dart_tool pubspec.lock
+          cat pubspec.yaml
+          flutter pub get
 
       - name: Build release APK
         run: flutter build apk --release
