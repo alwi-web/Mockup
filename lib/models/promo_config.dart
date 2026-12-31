@@ -18,6 +18,9 @@ enum BgType { solid, gradient }
 enum BgDirection { diagonal, vertical, horizontal }
 enum SceneLayout { autoAlternate, textLeft, textRight, textTop }
 
+enum Motion3D { spin, tilt, flip, zoom, rise, float, none }
+enum Effect3D { none, particles, confetti, rings, neon }
+
 class PromoScene {
   final String id;
   final String headline;
@@ -29,6 +32,11 @@ class PromoScene {
   final SceneLayout sceneLayout;
   final MockupAnimation mockupAnimation;
   final TextAnimation textAnimation;
+  final Motion3D motion3d;
+  final Effect3D effect3d;
+  final String sfx; // 'none' | nama suara bawaan | 'custom'
+  final String? customSfxPath;
+  final double sfxVolume;
 
   // Pengaturan Auto Voiceover (TTS) per scene
   final bool enableVoiceover;
@@ -46,6 +54,11 @@ class PromoScene {
     this.sceneLayout = SceneLayout.autoAlternate,
     this.mockupAnimation = MockupAnimation.tilt3d,
     this.textAnimation = TextAnimation.slideUp,
+    this.motion3d = Motion3D.spin,
+    this.effect3d = Effect3D.none,
+    this.sfx = 'none',
+    this.customSfxPath,
+    this.sfxVolume = 0.8,
     this.enableVoiceover = false,
     this.customVoiceText = '',
     this.voiceLanguage = 'id-ID',
@@ -73,6 +86,11 @@ class PromoScene {
     SceneLayout? sceneLayout,
     MockupAnimation? mockupAnimation,
     TextAnimation? textAnimation,
+    Motion3D? motion3d,
+    Effect3D? effect3d,
+    String? sfx,
+    String? customSfxPath,
+    double? sfxVolume,
     bool? enableVoiceover,
     String? customVoiceText,
     String? voiceLanguage,
@@ -89,6 +107,11 @@ class PromoScene {
       sceneLayout: sceneLayout ?? this.sceneLayout,
       mockupAnimation: mockupAnimation ?? this.mockupAnimation,
       textAnimation: textAnimation ?? this.textAnimation,
+      motion3d: motion3d ?? this.motion3d,
+      effect3d: effect3d ?? this.effect3d,
+      sfx: sfx ?? this.sfx,
+      customSfxPath: customSfxPath ?? this.customSfxPath,
+      sfxVolume: sfxVolume ?? this.sfxVolume,
       enableVoiceover: enableVoiceover ?? this.enableVoiceover,
       customVoiceText: customVoiceText ?? this.customVoiceText,
       voiceLanguage: voiceLanguage ?? this.voiceLanguage,
@@ -106,6 +129,11 @@ class PromoScene {
         'sceneLayout': sceneLayout.name,
         'mockupAnimation': mockupAnimation.name,
         'textAnimation': textAnimation.name,
+        'motion3d': motion3d.name,
+        'effect3d': effect3d.name,
+        'sfx': sfx,
+        'customSfxPath': customSfxPath,
+        'sfxVolume': sfxVolume,
         'enableVoiceover': enableVoiceover,
         'customVoiceText': customVoiceText,
         'voiceLanguage': voiceLanguage,
@@ -151,6 +179,13 @@ class PromoScene {
         map['textAnimation'] as String?,
         fallbackTextAnim,
       ),
+      motion3d: _enumByName(
+        Motion3D.values, map['motion3d'] as String?, Motion3D.spin),
+      effect3d: _enumByName(
+        Effect3D.values, map['effect3d'] as String?, Effect3D.none),
+      sfx: (map['sfx'] as String?) ?? 'none',
+      customSfxPath: map['customSfxPath'] as String?,
+      sfxVolume: ((map['sfxVolume'] as num?) ?? 0.8).toDouble(),
       enableVoiceover: (map['enableVoiceover'] as bool?) ?? false,
       customVoiceText: (map['customVoiceText'] as String?) ?? '',
       voiceLanguage: (map['voiceLanguage'] as String?) ?? 'id-ID',
