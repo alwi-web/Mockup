@@ -212,15 +212,16 @@ class PromoConfig {
     final rawScenes = map['scenes'];
     if (rawScenes is List && rawScenes.isNotEmpty) {
       parsedScenes = rawScenes
-          .whereType>()
-          .map(PromoScene.fromMap)
+          .where((e) => e is Map<String, dynamic>)
+          .map((e) => PromoScene.fromMap(e as Map<String, dynamic>))
           .toList();
     } else if (map['headline'] != null) {
       // Kompatibilitas draft lama (single scene)
       parsedScenes = [
         PromoScene(
           id: 'scene_1',
-          headline: (map['headline'] as String?) ?? 'Kelola Bisnismu Lebih Cepat',
+          headline:
+              (map['headline'] as String?) ?? 'Kelola Bisnismu Lebih Cepat',
           subheadline: (map['subheadline'] as String?) ??
               'Praktis langsung dari HP kamu',
           localImagePath: map['localImagePath'] as String?,
