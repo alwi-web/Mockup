@@ -7,6 +7,8 @@ enum MockupType {
   pixelModern,
   clayMatte,
   glassMinimal,
+  laptop,
+  macbook,
 }
 
 enum VideoAspectRatio { portrait9x16, landscape16x9 }
