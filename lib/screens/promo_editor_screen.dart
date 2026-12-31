@@ -501,6 +501,31 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     _updateActiveScene(_activeScene.copyWith(localImagePath: file.path));
   }
 
+  Future<String?> _pickAndKeepImage(String prefix) async {
+    final file = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (file == null) return null;
+    final dir = await getApplicationDocumentsDirectory();
+    final ext = file.name.contains('.') ? file.name.split('.').last : 'png';
+    final path =
+        '${dir.path}/${prefix}_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await File(file.path).copy(path);
+    return mounted ? path : null;
+  }
+
+  Future<void> _pickExtra(int slot) async {
+    final path = await _pickAndKeepImage('extra$slot');
+    if (path == null) return;
+    _updateActiveScene(slot == 1
+        ? _activeScene.copyWith(extraImage1: path)
+        : _activeScene.copyWith(extraImage2: path));
+  }
+
+  Future<void> _pickLogo() async {
+    final path = await _pickAndKeepImage('logo');
+    if (path == null) return;
+    _updateConfig(_config.copyWith(logoPath: path));
+  }
+
   void _replayAnimation() {
     _controller
       ..reset()
@@ -649,6 +674,10 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       'font': scene.fontFamily,
       'textFx': scene.textEffect.name,
       'textExit': scene.textExit.name,
+      'extra1': scene.extraImage1,
+      'extra2': scene.extraImage2,
+      'logo': _config.logoFor(index),
+      'logoRight': _config.logoRight,
       'textColor': '#${argb.toRadixString(16).padLeft(8, '0').substring(2)}',
       'motion': scene.motion3d.name,
       'fx': scene.effect3d.name,
@@ -1264,6 +1293,32 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           ],
         ),
         const SizedBox(height: 14),
+        const Text('HP Tambahan (scene ini)',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        Wrap(
+          spacing: 8,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.add_photo_alternate_rounded, size: 18),
+              label: Text(
+                  scene.extraImage1.isEmpty ? 'HP ke-2...' : 'HP ke-2 ✓'),
+              onPressed: () => _pickExtra(1),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.add_photo_alternate_rounded, size: 18),
+              label: Text(
+                  scene.extraImage2.isEmpty ? 'HP ke-3...' : 'HP ke-3 ✓'),
+              onPressed: () => _pickExtra(2),
+            ),
+            if (scene.extraImage1.isNotEmpty || scene.extraImage2.isNotEmpty)
+              ActionChip(
+                label: const Text('Hapus tambahan'),
+                onPressed: () => _updateActiveScene(
+                    scene.copyWith(extraImage1: '', extraImage2: '')),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
         const Text('Font',
             style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
         Wrap(
@@ -1791,6 +1846,46 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           ])),
         ),
         const SizedBox(height: 14),
+        const Text('Logo', style: TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.image_rounded, size: 18),
+              label: Text(_config.logoPath.isEmpty
+                  ? 'Pilih logo...'
+                  : 'Logo terpasang ✓ (ganti)'),
+              onPressed: _pickLogo,
+            ),
+            if (_config.logoPath.isNotEmpty) ...[
+              ChoiceChip(
+                label: const Text('Kiri atas'),
+                selected: !_config.logoRight,
+                onSelected: (_) =>
+                    _updateConfig(_config.copyWith(logoRight: false)),
+              ),
+              ChoiceChip(
+                label: const Text('Kanan atas'),
+                selected: _config.logoRight,
+                onSelected: (_) =>
+                    _updateConfig(_config.copyWith(logoRight: true)),
+              ),
+              FilterChip(
+                label: const Text('Hanya scene terakhir'),
+                selected: _config.logoLastOnly,
+                onSelected: (val) =>
+                    _updateConfig(_config.copyWith(logoLastOnly: val)),
+              ),
+              ActionChip(
+                label: const Text('Hapus logo'),
+                onPressed: () =>
+                    _updateConfig(_config.copyWith(logoPath: '')),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 14),
         const Text('Warna', style: TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
         Wrap(
@@ -2122,12 +2217,23 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                       ],
                     ),
             );
-            if (cta.isEmpty) return canvas;
+            final logo = _config.logoFor(sceneIdx);
+            final hasLogo = logo.isNotEmpty && File(logo).existsSync();
+            if (cta.isEmpty && !hasLogo) return canvas;
 
             return Stack(
               children: [
                 canvas,
-                Positioned(
+                if (hasLogo)
+                  Positioned(
+                    top: h * 0.04,
+                    left: _config.logoRight ? null : w * 0.035,
+                    right: _config.logoRight ? w * 0.035 : null,
+                    width: w * 0.11,
+                    height: w * 0.11,
+                    child: Image.file(File(logo), fit: BoxFit.contain),
+                  ),
+                if (cta.isNotEmpty) Positioned(
                   // Di layout menyamping, taruh di sisi teks agar HP tidak tertutup.
                   left: w * (isSideBySide && !textOnLeft ? 0.55 : 0.05),
                   right: w * (isSideBySide && textOnLeft ? 0.55 : 0.05),
@@ -2428,9 +2534,41 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           offset: Offset(0, offsetY),
           child: Transform.scale(
             scale: scale,
-            child: _buildDeviceMockup(scene),
+            child: _buildDevices(scene),
           ),
         ),
+      ),
+    );
+  }
+
+  /// Satu HP, atau sampai tiga HP berjajar (yang utama di tengah).
+  Widget _buildDevices(PromoScene scene) {
+    final extras = [scene.extraImage1, scene.extraImage2]
+        .where((p) => p.isNotEmpty && File(p).existsSync())
+        .toList();
+    if (extras.isEmpty) return _buildDeviceMockup(scene);
+
+    final items = <(PromoScene, double)>[
+      (scene.copyWith(localImagePath: extras.first), 0.86),
+      (scene, 1.0),
+      if (extras.length > 1)
+        (scene.copyWith(localImagePath: extras[1]), 0.86),
+    ];
+    return LayoutBuilder(
+      builder: (context, box) => Row(
+        children: [
+          for (final (item, size) in items)
+            SizedBox(
+              width: box.maxWidth / items.length,
+              height: box.maxHeight,
+              child: Center(
+                child: Transform.scale(
+                  scale: size,
+                  child: _buildDeviceMockup(item),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

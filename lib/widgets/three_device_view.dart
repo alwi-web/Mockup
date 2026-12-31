@@ -169,7 +169,9 @@ class _ThreeDeviceViewState extends State<ThreeDeviceView> {
 
   Future<void> _syncScene() async {
     await widget.controller.setScene(widget.sceneData);
-    await widget.controller.loadImage(widget.sceneData['imageKey'] as String?);
+    for (final key in const ['imageKey', 'extra1', 'extra2', 'logo']) {
+      await widget.controller.loadImage(widget.sceneData[key] as String?);
+    }
   }
 
   Future<void> _syncBackground() => widget.controller.setBackground(

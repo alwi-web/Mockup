@@ -144,7 +144,9 @@ class VideoExportService {
 
     try {
       for (final scene in scenes) {
-        await threeController.loadImage(scene['imageKey'] as String?);
+        for (final key in const ['imageKey', 'extra1', 'extra2', 'logo']) {
+          await threeController.loadImage(scene[key] as String?);
+        }
       }
 
       var sceneIndex = -1;

@@ -88,6 +88,8 @@ class PromoScene {
   final String fontFamily;
   final TextEffect textEffect;
   final TextExit textExit;
+  final String extraImage1; // '' = tanpa HP tambahan
+  final String extraImage2;
   final int? bgStart;
   final int? bgEnd;
   final BgDirection? bgDir;
@@ -117,6 +119,8 @@ class PromoScene {
     this.fontFamily = '',
     this.textEffect = TextEffect.none,
     this.textExit = TextExit.none,
+    this.extraImage1 = '',
+    this.extraImage2 = '',
     this.bgStart,
     this.bgEnd,
     this.bgDir,
@@ -158,6 +162,8 @@ class PromoScene {
     String? fontFamily,
     TextEffect? textEffect,
     TextExit? textExit,
+    String? extraImage1,
+    String? extraImage2,
     int? bgStart,
     int? bgEnd,
     BgDirection? bgDir,
@@ -188,6 +194,8 @@ class PromoScene {
       fontFamily: fontFamily ?? this.fontFamily,
       textEffect: textEffect ?? this.textEffect,
       textExit: textExit ?? this.textExit,
+      extraImage1: extraImage1 ?? this.extraImage1,
+      extraImage2: extraImage2 ?? this.extraImage2,
       bgStart: bgStart ?? this.bgStart,
       bgEnd: bgEnd ?? this.bgEnd,
       bgDir: bgDir ?? this.bgDir,
@@ -219,6 +227,8 @@ class PromoScene {
         'fontFamily': fontFamily,
         'textEffect': textEffect.name,
         'textExit': textExit.name,
+        'extraImage1': extraImage1,
+        'extraImage2': extraImage2,
         'bgStart': bgStart,
         'bgEnd': bgEnd,
         'bgDir': bgDir?.name,
@@ -282,6 +292,8 @@ class PromoScene {
           TextEffect.values, map['textEffect'] as String?, TextEffect.none),
       textExit: _enumByName(
           TextExit.values, map['textExit'] as String?, TextExit.none),
+      extraImage1: (map['extraImage1'] as String?) ?? '',
+      extraImage2: (map['extraImage2'] as String?) ?? '',
       bgStart: map['bgStart'] as int?,
       bgEnd: map['bgEnd'] as int?,
       bgDir: map['bgDir'] == null
@@ -308,6 +320,9 @@ class PromoConfig {
   final bool autoDuration;
   final bool transition; // fade antar-scene
   final String ctaText; // tombol ajakan di scene terakhir
+  final String logoPath; // '' = tanpa logo
+  final bool logoRight;
+  final bool logoLastOnly;
 
   const PromoConfig({
     this.scenes = const [
@@ -344,6 +359,9 @@ class PromoConfig {
     this.autoDuration = true,
     this.transition = true,
     this.ctaText = '',
+    this.logoPath = '',
+    this.logoRight = true,
+    this.logoLastOnly = false,
   });
 
   int get totalDurationSec {
@@ -353,6 +371,9 @@ class PromoConfig {
   }
 
   int get durationMs => totalDurationSec * 1000;
+
+  String logoFor(int index) =>
+      !logoLastOnly || index == scenes.length - 1 ? logoPath : '';
 
   double get numericAspectRatio =>
       aspectRatio == VideoAspectRatio.portrait9x16 ? (9 / 16) : (16 / 9);
@@ -376,6 +397,9 @@ class PromoConfig {
     bool? autoDuration,
     bool? transition,
     String? ctaText,
+    String? logoPath,
+    bool? logoRight,
+    bool? logoLastOnly,
   }) {
     return PromoConfig(
       scenes: scenes ?? this.scenes,
@@ -393,6 +417,9 @@ class PromoConfig {
       autoDuration: autoDuration ?? this.autoDuration,
       transition: transition ?? this.transition,
       ctaText: ctaText ?? this.ctaText,
+      logoPath: logoPath ?? this.logoPath,
+      logoRight: logoRight ?? this.logoRight,
+      logoLastOnly: logoLastOnly ?? this.logoLastOnly,
     );
   }
 
@@ -443,6 +470,9 @@ class PromoConfig {
         'autoDuration': autoDuration,
         'transition': transition,
         'ctaText': ctaText,
+        'logoPath': logoPath,
+        'logoRight': logoRight,
+        'logoLastOnly': logoLastOnly,
       };
 
   String toJson() => jsonEncode(toMap());
@@ -517,6 +547,9 @@ class PromoConfig {
       autoDuration: (map['autoDuration'] as bool?) ?? true,
       transition: (map['transition'] as bool?) ?? true,
       ctaText: (map['ctaText'] as String?) ?? '',
+      logoPath: (map['logoPath'] as String?) ?? '',
+      logoRight: (map['logoRight'] as bool?) ?? true,
+      logoLastOnly: (map['logoLastOnly'] as bool?) ?? false,
     );
   }
 }

@@ -263,6 +263,36 @@
     volDown.position.set(-phoneW / 2 - 0.028, 0.35, 0);
     phone.add(volDown);
 
+    // HP tambahan: salinan HP utama dengan layar sendiri, ikut bergerak bersamanya
+    screenMesh.name = 'screen';
+    samsung.name = 'samsung';
+    iphone.name = 'iphone';
+    const template = phone.clone(true);
+    const extras = [-1, 1].map((side) => {
+      const copy = template.clone(true);
+      const material = new THREE.MeshBasicMaterial({ color: 0x111827, toneMapped: false });
+      copy.getObjectByName('screen').material = material;
+      copy.position.set(side * 1.45, -0.12, -0.55);
+      copy.rotation.y = -side * 0.3;
+      copy.scale.setScalar(0.9);
+      copy.visible = false;
+      phone.add(copy);
+      return { copy, material };
+    });
+
+    function showExtras() {
+      [sceneData.extra1, sceneData.extra2].forEach((key, i) => {
+        const tex = key ? textures[key] : null;
+        const { copy, material } = extras[i];
+        copy.visible = !!tex;
+        if (material.map !== tex) {
+          material.map = tex;
+          material.color.set(tex ? 0xffffff : 0x111827);
+          material.needsUpdate = true;
+        }
+      });
+    }
+
     // 5. Laptop & MacBook
     const LID_W = 2.8, LID_H = 1.82, BASE_D = 1.85;
     const lidMat = new THREE.MeshStandardMaterial({ color: 0x1c212b, metalness: 0.8, roughness: 0.3 });
@@ -388,6 +418,10 @@
       for (const item of [phone, laptop, macbook]) item.visible = item === device;
       samsung.visible = model !== 'iphone';
       iphone.visible = model === 'iphone';
+      for (const { copy } of extras) {
+        copy.getObjectByName('samsung').visible = model !== 'iphone';
+        copy.getObjectByName('iphone').visible = model === 'iphone';
+      }
     };
 
     // Variabel animasi
@@ -424,6 +458,7 @@
         tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
         textures[key] = tex;
         if (sceneData.imageKey === key) showTexture(tex);
+        showExtras();
       });
     };
 
@@ -440,6 +475,7 @@
       sceneData = data;
       if (data.bg) background = data.bg;
       showTexture(textures[data.imageKey]);
+      showExtras();
       if (restart) startTime = performance.now();
     };
 
@@ -600,7 +636,17 @@
 
       // Laptop lebih lebar: dimiringkan agar keyboard terlihat & diperkecil agar muat
       if (device === phone) {
-        device.scale.setScalar(0.94);
+        // Perkecil bila ada HP tambahan agar semuanya muat
+        const count = extras.filter((e) => e.copy.visible).length;
+        let fit = 0.94;
+        if (count) {
+          const visibleWidth = 2 * 6 * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
+          const side = hasText && sceneData.layout !== 'textTop';
+          fit = Math.min(0.85, (visibleWidth * (side ? 0.48 : 0.9)) / zoom / 4.4);
+          // Satu HP tambahan ada di kiri: geser agar pasangan tetap di tengah
+          if (count === 1) device.position.x += 0.72 * fit;
+        }
+        device.scale.setScalar(fit);
       } else {
         device.rotation.x += 0.32;
         const visibleWidth = 2 * 6 * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
@@ -629,6 +675,14 @@
 
     function drawText(ctx, w, h, t) {
       const d = sceneData;
+      const logo = d.logo && textures[d.logo];
+      if (logo) {
+        const box = w * 0.11;
+        const img = logo.image;
+        const k = Math.min(box / img.width, box / img.height);
+        const lx = d.logoRight ? w * 0.965 - box : w * 0.035;
+        ctx.drawImage(img, lx + (box - img.width * k) / 2, h * 0.04 + (box - img.height * k) / 2, img.width * k, img.height * k);
+      }
       const enter = 1 - Math.pow(1 - Math.min(t / 0.25, 1), 3);
       const top = d.layout === 'textTop';
       const size = w * (w > h ? 0.048 : 0.072);
