@@ -8,13 +8,21 @@ import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/promo_config.dart';
 import '../services/video_export_service.dart';
 
 class PromoEditorScreen extends StatefulWidget {
-  const PromoEditorScreen({super.key});
+  final String projectName;
+  final PromoConfig initialConfig;
+  final Future<void> Function(PromoConfig updated) onConfigChanged;
+
+  const PromoEditorScreen({
+    super.key,
+    required this.projectName,
+    required this.initialConfig,
+    required this.onConfigChanged,
+  });
 
   @override
   State<PromoEditorScreen> createState() => _PromoEditorScreenState();
@@ -22,8 +30,6 @@ class PromoEditorScreen extends StatefulWidget {
 
 class _PromoEditorScreenState extends State<PromoEditorScreen>
     with SingleTickerProviderStateMixin {
-  static const String _draftKey = 'promo_video_studio_draft_v3';
-
   final GlobalKey _previewBoundaryKey = GlobalKey();
   final FlutterTts _tts = FlutterTts();
 
@@ -32,7 +38,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   late final TextEditingController _subheadlineController;
   late final TextEditingController _voiceTextController;
 
-  PromoConfig _config = const PromoConfig();
+  late PromoConfig _config;
   int _selectedSceneIndex = 0;
   bool _playAllScenes = true;
   bool _isExporting = false;
@@ -49,6 +55,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   @override
   void initState() {
     super.initState();
+    _config = widget.initialConfig;
     _controller = AnimationController(
       vsync: this,
       duration: Duration(milliseconds: _config.durationMs),
@@ -61,7 +68,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         TextEditingController(text: _activeScene.customVoiceText);
 
     _initTts();
-    _loadDraft();
   }
 
   Future<void> _initTts() async {
@@ -127,46 +133,21 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           false,
         );
 
-        // Di sebagian HP Android synthesizeToFile menyimpan berdasarkan nama file
         if (File(fullPath).existsSync()) {
           clips.add(SceneAudioClip(filePath: fullPath, startMs: elapsedMs));
-        } else if (res == 1) {
-          final fallbackPath = '${tempDir.path}/$fileName';
-          if (File(fallbackPath).existsSync()) {
-            clips.add(
-              SceneAudioClip(filePath: fallbackPath, startMs: elapsedMs),
-            );
-          }
+        } else if (res == 1 && File('${tempDir.path}/$fileName').existsSync()) {
+          clips.add(
+            SceneAudioClip(
+              filePath: '${tempDir.path}/$fileName',
+              startMs: elapsedMs,
+            ),
+          );
         }
       }
       elapsedMs += scene.durationSec * 1000;
     }
 
     return clips;
-  }
-
-  Future<void> _loadDraft() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_draftKey);
-    if (raw == null || raw.isEmpty) return;
-
-    try {
-      final loaded = PromoConfig.fromJson(raw);
-      if (!mounted) return;
-      setState(() {
-        _config = loaded;
-        _selectedSceneIndex = 0;
-        _syncSceneControllers();
-      });
-      _syncControllerDuration();
-    } catch (_) {}
-  }
-
-  Future<void> _saveDraft() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_draftKey, _config.toJson());
-    } catch (_) {}
   }
 
   void _syncSceneControllers() {
@@ -190,7 +171,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     if (updateDuration) {
       _syncControllerDuration();
     }
-    _saveDraft();
+    widget.onConfigChanged(updated);
   }
 
   void _updateActiveScene(
@@ -243,7 +224,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       _syncSceneControllers();
     });
     _syncControllerDuration();
-    _saveDraft();
+    widget.onConfigChanged(_config);
   }
 
   void _duplicateScene() {
@@ -270,7 +251,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       _syncSceneControllers();
     });
     _syncControllerDuration();
-    _saveDraft();
+    widget.onConfigChanged(_config);
   }
 
   void _deleteScene(int index) {
@@ -282,7 +263,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       _syncSceneControllers();
     });
     _syncControllerDuration();
-    _saveDraft();
+    widget.onConfigChanged(_config);
   }
 
   Future<void> _pickScreenshot() async {
@@ -522,7 +503,10 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       length: 4,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Promo Video Studio'),
+          title: Text(
+            widget.projectName,
+            overflow: TextOverflow.ellipsis,
+          ),
           actions: [
             IconButton(
               tooltip: 'Replay animasi',
@@ -886,8 +870,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           },
         ),
         const Divider(height: 24),
-
-        // Pengaturan Auto Voiceover (TTS) per Scene
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           secondary: const Icon(Icons.record_voice_over_rounded),
@@ -1013,7 +995,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Text(
-              'Tips: Posisi teks, animasi teks, animasi mockup, dan suara sekarang diatur terpisah untuk tiap scene di tab "Scene".',
+              'Tips: Posisi teks, animasi teks, animasi mockup, dan suara diatur terpisah untuk tiap scene di tab "Scene".',
               style: TextStyle(fontSize: 12, color: Colors.grey[400]),
             ),
           ),
@@ -1220,8 +1202,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
               height: h,
               decoration: _config.backgroundDecoration,
               padding: EdgeInsets.symmetric(
-                horizontal: w * (isSideBySide ? 0.06 : 0.08),
-                vertical: h * 0.06,
+                horizontal: w * (isSideBySide ? 0.05 : 0.08),
+                vertical: h * 0.055,
               ),
               child: isSideBySide
                   ? Row(
@@ -1236,10 +1218,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                                     localT,
                                     w,
                                     TextAlign.left,
+                                    isSideBySide: true,
                                   ),
                                 ),
                               ),
-                              SizedBox(width: w * 0.04),
+                              SizedBox(width: w * 0.03),
                               Expanded(
                                 flex: 4,
                                 child: Center(
@@ -1262,7 +1245,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                                   ),
                                 ),
                               ),
-                              SizedBox(width: w * 0.04),
+                              SizedBox(width: w * 0.03),
                               Expanded(
                                 flex: 5,
                                 child: Align(
@@ -1272,6 +1255,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                                     localT,
                                     w,
                                     TextAlign.right,
+                                    isSideBySide: true,
                                   ),
                                 ),
                               ),
@@ -1279,7 +1263,13 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                     )
                   : Column(
                       children: [
-                        _buildAnimatedText(scene, localT, w, TextAlign.center),
+                        _buildAnimatedText(
+                          scene,
+                          localT,
+                          w,
+                          TextAlign.center,
+                          isSideBySide: false,
+                        ),
                         SizedBox(height: h * 0.035),
                         Expanded(
                           child: Center(
@@ -1299,8 +1289,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     PromoScene scene,
     double t,
     double canvasWidth,
-    TextAlign align,
-  ) {
+    TextAlign align, {
+    required bool isSideBySide,
+  }) {
     final textColor = _config.textColor;
     final headline = scene.headline;
     final subheadline = scene.subheadline;
@@ -1333,9 +1324,12 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         break;
     }
 
-    final headlineSize =
-        (canvasWidth * (_isLandscape ? 0.052 : 0.070)).clamp(11.0, 84.0);
-    final subheadlineSize = (headlineSize * 0.50).clamp(7.0, 42.0);
+    // Skala font menyesuaikan agar tidak terpotong di mode Teks Kiri/Kanan 9:16
+    final double headlineFactor = _isLandscape
+        ? 0.052
+        : (isSideBySide ? 0.062 : 0.072);
+    final headlineSize = (canvasWidth * headlineFactor).clamp(10.0, 84.0);
+    final subheadlineSize = (headlineSize * 0.50).clamp(6.5, 42.0);
     final crossAlign = switch (align) {
       TextAlign.left => CrossAxisAlignment.start,
       TextAlign.right => CrossAxisAlignment.end,
@@ -1355,12 +1349,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
               Text(
                 shownHeadline,
                 textAlign: align,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
+                softWrap: true,
                 style: TextStyle(
                   color: textColor,
                   fontSize: headlineSize,
-                  height: 1.12,
+                  height: 1.15,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -1369,8 +1362,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 Text(
                   subheadline,
                   textAlign: align,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
+                  softWrap: true,
                   style: TextStyle(
                     color: textColor.withValues(alpha: 0.82),
                     fontSize: subheadlineSize,
