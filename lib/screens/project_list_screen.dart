@@ -334,7 +334,8 @@ class _ProjectListScreenState extends State<ProjectListScreen> {
                               Container(
                                 width: 52,
                                 height: 74,
-                                decoration: project.config.backgroundDecoration
+                                decoration: project.config
+                                    .decorationFor(0)
                                     .copyWith(
                                   borderRadius: BorderRadius.circular(8),
                                 ),

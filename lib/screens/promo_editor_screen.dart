@@ -36,6 +36,17 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     with SingleTickerProviderStateMixin {
   final GlobalKey _previewBoundaryKey = GlobalKey();
   final FlutterTts _tts = FlutterTts();
+  List<Map<String, String>> _voices = [];
+
+  // Karakter suara: [kecepatan, nada]
+  static const Map<String, List<double>> _voicePresets = {
+    'Normal': [0.48, 1.0],
+    'Pria berat': [0.45, 0.75],
+    'Ceria': [0.55, 1.2],
+    'Anak': [0.52, 1.4],
+    'Iklan cepat': [0.65, 1.05],
+    'Santai': [0.38, 0.95],
+  };
   final AudioPlayer _sfxPlayer = AudioPlayer();
   final ThreeDeviceController _threeController = ThreeDeviceController();
 
@@ -81,6 +92,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   Future<void> _initTts() async {
     await _tts.awaitSpeakCompletion(true);
     await _tts.awaitSynthCompletion(true);
+    _loadVoices();
     _tts.setCompletionHandler(() {
       if (mounted) setState(() => _isSpeaking = false);
     });
@@ -89,10 +101,68 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     });
   }
 
+  Future<void> _loadVoices() async {
+    try {
+      final raw = await _tts.getVoices;
+      if (raw is! List || !mounted) return;
+      final list = raw
+          .map((v) => Map<String, String>.from(
+              (v as Map).map((k, val) => MapEntry('$k', '$val'))))
+          .where((v) => v['network_required'] != '1')
+          .toList()
+        ..sort((a, b) => (a['name'] ?? '').compareTo(b['name'] ?? ''));
+      setState(() => _voices = list);
+    } catch (_) {
+      // Daftar suara tidak tersedia: tetap pakai suara bawaan.
+    }
+  }
+
+  List<Map<String, String>> _voicesFor(String language) {
+    final code = language.split('-').first;
+    return _voices
+        .where((v) => (v['locale'] ?? '').split('-').first == code)
+        .toList();
+  }
+
+  Future<void> _applyVoice(PromoScene scene) async {
+    await _tts.setLanguage(scene.voiceLanguage);
+    for (final v in _voicesFor(scene.voiceLanguage)) {
+      if (v['name'] == scene.voiceName) {
+        await _tts.setVoice({'name': v['name']!, 'locale': v['locale']!});
+        break;
+      }
+    }
+    await _tts.setSpeechRate(scene.voiceRate);
+    await _tts.setPitch(scene.voicePitch);
+  }
+
+  Future<void> _importVoice() async {
+    final file = await openFile(acceptedTypeGroups: const [
+      XTypeGroup(label: 'Audio', mimeTypes: ['audio/*']),
+    ]);
+    if (file == null) return;
+    final dir = await getApplicationDocumentsDirectory();
+    final ext = file.name.contains('.') ? file.name.split('.').last : 'm4a';
+    final path =
+        '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await File(file.path).copy(path);
+    if (!mounted) return;
+    _updateActiveScene(_activeScene.copyWith(customVoicePath: path));
+  }
+
   Future<void> _previewVoice() async {
     if (_isSpeaking) {
       await _tts.stop();
+      await _sfxPlayer.stop();
       setState(() => _isSpeaking = false);
+      return;
+    }
+
+    final own = _activeScene.customVoicePath;
+    if (own.isNotEmpty && File(own).existsSync()) {
+      await _sfxPlayer.stop();
+      await _sfxPlayer.play(DeviceFileSource(own),
+          volume: _activeScene.voiceVolume);
       return;
     }
 
@@ -105,9 +175,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     }
 
     setState(() => _isSpeaking = true);
-    await _tts.setLanguage(_activeScene.voiceLanguage);
-    await _tts.setSpeechRate(_activeScene.voiceRate);
-    await _tts.setPitch(_activeScene.voicePitch);
+    await _applyVoice(_activeScene);
+    await _tts.setVolume(_activeScene.voiceVolume);
     await _tts.speak(text);
   }
 
@@ -116,7 +185,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   ) async {
     final clips = <SceneAudioClip>[];
     final hasAnyVoice = _config.scenes.any(
-      (s) => s.enableVoiceover && s.effectiveVoiceText.isNotEmpty,
+      (s) =>
+          s.enableVoiceover &&
+          (s.effectiveVoiceText.isNotEmpty || s.customVoicePath.isNotEmpty),
     );
     final hasAnySfx = _config.scenes.any((s) => s.sfx != 'none');
     if (!hasAnyVoice && !hasAnySfx) return clips;
@@ -126,31 +197,32 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
 
     for (int i = 0; i < _config.scenes.length; i++) {
       final scene = _config.scenes[i];
-      if (scene.enableVoiceover && scene.effectiveVoiceText.isNotEmpty) {
+      final own = scene.customVoicePath;
+      final useOwn = own.isNotEmpty && File(own).existsSync();
+      if (scene.enableVoiceover && useOwn) {
+        clips.add(SceneAudioClip(
+          filePath: own,
+          startMs: elapsedMs,
+          volume: scene.voiceVolume,
+        ));
+      } else if (scene.enableVoiceover &&
+          scene.effectiveVoiceText.isNotEmpty) {
         onProgress(0.05, 'Membuat suara Scene ${i + 1}...');
-        await _tts.setLanguage(scene.voiceLanguage);
-        await _tts.setSpeechRate(scene.voiceRate);
-        await _tts.setPitch(scene.voicePitch);
+        await _applyVoice(scene);
+        await _tts.setVolume(1.0);
 
-        final fileName =
+        final fullPath = '${tempDir.path}/'
             'promo_tts_${DateTime.now().millisecondsSinceEpoch}_$i.wav';
-        final fullPath = '${tempDir.path}/$fileName';
 
-        final res = await _tts.synthesizeToFile(
-          scene.effectiveVoiceText,
-          fullPath,
-          false,
-        );
+        // true = simpan persis di fullPath, bukan di folder Musik.
+        await _tts.synthesizeToFile(scene.effectiveVoiceText, fullPath, true);
 
         if (File(fullPath).existsSync()) {
-          clips.add(SceneAudioClip(filePath: fullPath, startMs: elapsedMs));
-        } else if (res == 1 && File('${tempDir.path}/$fileName').existsSync()) {
-          clips.add(
-            SceneAudioClip(
-              filePath: '${tempDir.path}/$fileName',
-              startMs: elapsedMs,
-            ),
-          );
+          clips.add(SceneAudioClip(
+            filePath: fullPath,
+            startMs: elapsedMs,
+            volume: scene.voiceVolume,
+          ));
         }
       }
       if (scene.sfx != 'none') {
@@ -294,6 +366,27 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     });
     _syncControllerDuration();
     widget.onConfigChanged(_config);
+  }
+
+  static const Map<String, List<String>> _sfxGroups = {
+    'Dasar': [
+      'none', 'whoosh', 'pop', 'klik', 'ding', 'naik', 'dentum', 'kilau',
+      'notifikasi', 'sukses', 'ketik',
+    ],
+    'Video pendek': ['swipe', 'boing', 'glitch', 'rewind', 'shutter'],
+    'Konten & promosi': ['subscribe', 'like', 'intro', 'drumroll'],
+    'Chat': ['pesan', 'terkirim', 'gelembung', 'tritone'],
+    'Sinematik': ['boom', 'riser', 'hantaman', 'braam'],
+    'Game': ['koin', 'naik_level', 'laser', 'salah'],
+    'Kasir & toko': ['kasir', 'scan', 'struk', 'bel_toko'],
+  };
+
+  String _sfxLabel(String name) {
+    if (name == 'none') return 'Tanpa Suara';
+    return name
+        .split('_')
+        .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+        .join(' ');
   }
 
   Future<void> _previewSfx([PromoScene? target]) async {
@@ -470,7 +563,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             : SceneLayout.textTop)
         : scene.sceneLayout;
     final argb = _config.textColor.toARGB32();
+    final (from, to, dir) = _config.backgroundFor(index);
+    String hex(Color c) =>
+        '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2)}';
     return {
+      'bg': {'from': hex(from), 'to': hex(to), 'dir': dir.name},
       'headline': scene.headline,
       'subheadline': scene.subheadline,
       'layout': layout.name,
@@ -698,6 +795,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         BgDirection.diagonal => 'Diagonal',
         BgDirection.vertical => 'Vertikal',
         BgDirection.horizontal => 'Horizontal',
+        BgDirection.diagonalBalik => 'Diagonal Balik',
+        BgDirection.bawahAtas => 'Bawah ke Atas',
+        BgDirection.tengah => 'Dari Tengah',
       };
 
   String _layoutLabel(SceneLayout layout) => switch (layout) {
@@ -751,18 +851,27 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                     borderRadius: BorderRadius.circular(8),
                     child: _useThreeDMode
                         ? Container(
-                            decoration: _config.backgroundDecoration,
+                            decoration: _config.decorationFor(_selectedSceneIndex
+                                .clamp(0, _config.scenes.length - 1)),
                             child: ThreeDeviceView(
                               controller: _threeController,
                               sceneData: _threeSceneData(_selectedSceneIndex
                                   .clamp(0, _config.scenes.length - 1)),
                               phoneColor: _config.deviceColor,
                               model: _threeDModel,
-                              bgFrom: _config.bgColor,
-                              bgTo: _config.bgType == BgType.solid
-                                  ? _config.bgColor
-                                  : _config.bgColorEnd,
-                              bgDirection: _config.bgDirection.name,
+                              bgFrom: _config
+                                  .backgroundFor(_selectedSceneIndex.clamp(
+                                      0, _config.scenes.length - 1))
+                                  .$1,
+                              bgTo: _config
+                                  .backgroundFor(_selectedSceneIndex.clamp(
+                                      0, _config.scenes.length - 1))
+                                  .$2,
+                              bgDirection: _config
+                                  .backgroundFor(_selectedSceneIndex.clamp(
+                                      0, _config.scenes.length - 1))
+                                  .$3
+                                  .name,
                             ),
                           )
                         : RepaintBoundary(
@@ -1100,24 +1209,32 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         const Divider(height: 24),
         const Text('Efek Suara (awal scene)',
             style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        for (final group in _sfxGroups.entries) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 2),
+            child: Text(group.key,
+                style: TextStyle(fontSize: 12, color: Colors.grey[500])),
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final name in group.value)
+                ChoiceChip(
+                  label: Text(_sfxLabel(name)),
+                  selected: scene.sfx == name,
+                  onSelected: (_) {
+                    final updated = scene.copyWith(sfx: name);
+                    _updateActiveScene(updated);
+                    _previewSfx(updated);
+                  },
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           children: [
-            for (final name in const [
-              'none', 'whoosh', 'pop', 'klik', 'ding', 'naik', 'dentum',
-              'kilau', 'notifikasi', 'sukses', 'ketik',
-            ])
-              ChoiceChip(
-                label: Text(name == 'none'
-                    ? 'Tanpa Suara'
-                    : '${name[0].toUpperCase()}${name.substring(1)}'),
-                selected: scene.sfx == name,
-                onSelected: (_) {
-                  final updated = scene.copyWith(sfx: name);
-                  _updateActiveScene(updated);
-                  _previewSfx(updated);
-                },
-              ),
             ActionChip(
               avatar: const Icon(Icons.audio_file_rounded, size: 18),
               label: Text(scene.sfx == 'custom'
@@ -1183,7 +1300,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 label: const Text('Indonesia'),
                 selected: scene.voiceLanguage == 'id-ID',
                 onSelected: (_) => _updateActiveScene(
-                  scene.copyWith(voiceLanguage: 'id-ID'),
+                  scene.copyWith(voiceLanguage: 'id-ID', voiceName: ''),
                 ),
               ),
               const SizedBox(width: 6),
@@ -1191,9 +1308,49 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 label: const Text('English'),
                 selected: scene.voiceLanguage == 'en-US',
                 onSelected: (_) => _updateActiveScene(
-                  scene.copyWith(voiceLanguage: 'en-US'),
+                  scene.copyWith(voiceLanguage: 'en-US', voiceName: ''),
                 ),
               ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            key: ValueKey(
+                '${scene.id}-${scene.voiceLanguage}-${_voices.length}'),
+            initialValue: _voicesFor(scene.voiceLanguage)
+                    .any((v) => v['name'] == scene.voiceName)
+                ? scene.voiceName
+                : '',
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Jenis Suara',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('Bawaan HP')),
+              for (final (i, v) in _voicesFor(scene.voiceLanguage).indexed)
+                DropdownMenuItem(
+                  value: v['name'],
+                  child: Text('Suara ${i + 1} (${v['name']})',
+                      overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (v) => _updateActiveScene(
+                _activeScene.copyWith(voiceName: v ?? '')),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final p in _voicePresets.entries)
+                ChoiceChip(
+                  label: Text(p.key),
+                  selected: scene.voiceRate == p.value[0] &&
+                      scene.voicePitch == p.value[1],
+                  onSelected: (_) => _updateActiveScene(scene.copyWith(
+                      voiceRate: p.value[0], voicePitch: p.value[1])),
+                ),
             ],
           ),
           const SizedBox(height: 6),
@@ -1229,6 +1386,37 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                       _updateActiveScene(scene.copyWith(voicePitch: v)),
                 ),
               ),
+            ],
+          ),
+          Row(
+            children: [
+              Text('Volume: ${(scene.voiceVolume * 100).round()}%',
+                  style: const TextStyle(fontSize: 12)),
+              Expanded(
+                child: Slider(
+                  value: scene.voiceVolume.clamp(0.0, 1.0),
+                  onChanged: (v) =>
+                      _updateActiveScene(scene.copyWith(voiceVolume: v)),
+                ),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              ActionChip(
+                avatar: const Icon(Icons.mic_rounded, size: 18),
+                label: Text(scene.customVoicePath.isEmpty
+                    ? 'Pakai rekaman sendiri...'
+                    : 'Rekaman sendiri ✓ (ganti)'),
+                onPressed: _importVoice,
+              ),
+              if (scene.customVoicePath.isNotEmpty)
+                ActionChip(
+                  label: const Text('Kembali ke suara otomatis'),
+                  onPressed: () => _updateActiveScene(
+                      scene.copyWith(customVoicePath: '')),
+                ),
             ],
           ),
           const SizedBox(height: 4),
@@ -1359,31 +1547,77 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   }
 
   Widget _buildStyleTab() {
+    final index =
+        _selectedSceneIndex.clamp(0, _config.scenes.length - 1);
+    final scene = _activeScene;
+    final (bgFrom, bgTo, bgDir) = _config.backgroundFor(index);
+    final isGradient = _config.bgType == BgType.gradient;
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Background Gradasi'),
-          value: _config.bgType == BgType.gradient,
+          value: isGradient,
           onChanged: (val) => _updateConfig(
             _config.copyWith(bgType: val ? BgType.gradient : BgType.solid),
           ),
         ),
-        if (_config.bgType == BgType.gradient) ...[
+        Text('Background Scene ${index + 1}',
+            style: const TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final (name, from, to) in bgPresets)
+              ChoiceChip(
+                avatar: Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      colors: [Color(from), Color(isGradient ? to : from)],
+                    ),
+                  ),
+                ),
+                label: Text(name),
+                showCheckmark: false,
+                selected: bgFrom.toARGB32() == from &&
+                    (!isGradient || bgTo.toARGB32() == to),
+                onSelected: (_) => _updateActiveScene(
+                    scene.copyWith(bgStart: from, bgEnd: to)),
+              ),
+          ],
+        ),
+        if (isGradient) ...[
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             children: BgDirection.values.map((d) {
               return ChoiceChip(
                 label: Text(_bgDirLabel(d)),
-                selected: _config.bgDirection == d,
+                selected: bgDir == d,
                 onSelected: (_) =>
-                    _updateConfig(_config.copyWith(bgDirection: d)),
+                    _updateActiveScene(scene.copyWith(bgDir: d)),
               );
             }).toList(),
           ),
-          const SizedBox(height: 14),
         ],
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          icon: const Icon(Icons.copy_all_rounded),
+          label: const Text('Samakan ke semua scene'),
+          onPressed: () => _updateConfig(_config.copyWith(scenes: [
+            for (final s in _config.scenes)
+              s.copyWith(
+                bgStart: bgFrom.toARGB32(),
+                // Mode polos: pertahankan warna akhir gradasi scene ini.
+                bgEnd: scene.bgEnd ?? bgPresets[index % bgPresets.length].$3,
+                bgDir: bgDir,
+              ),
+          ])),
+        ),
+        const SizedBox(height: 14),
         const Text('Warna', style: TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
         Wrap(
@@ -1392,22 +1626,23 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           children: [
             _colorChip(
               label: 'BG Awal',
-              color: _config.bgColor,
+              color: bgFrom,
               onTap: () => _pickColor(
                 title: 'Pilih BG Awal',
-                current: _config.bgColor,
-                onSelected: (c) => _updateConfig(_config.copyWith(bgColor: c)),
+                current: bgFrom,
+                onSelected: (c) => _updateActiveScene(
+                    _activeScene.copyWith(bgStart: c.toARGB32())),
               ),
             ),
-            if (_config.bgType == BgType.gradient)
+            if (isGradient)
               _colorChip(
                 label: 'BG Akhir',
-                color: _config.bgColorEnd,
+                color: bgTo,
                 onTap: () => _pickColor(
                   title: 'Pilih BG Akhir',
-                  current: _config.bgColorEnd,
-                  onSelected: (c) =>
-                      _updateConfig(_config.copyWith(bgColorEnd: c)),
+                  current: bgTo,
+                  onSelected: (c) => _updateActiveScene(
+                      _activeScene.copyWith(bgEnd: c.toARGB32())),
                 ),
               ),
             _colorChip(
@@ -1561,7 +1796,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             return Container(
               width: w,
               height: h,
-              decoration: _config.backgroundDecoration,
+              decoration: _config.decorationFor(sceneIdx),
               padding: EdgeInsets.symmetric(
                 horizontal: w * (isSideBySide ? 0.05 : 0.08),
                 vertical: h * 0.055,

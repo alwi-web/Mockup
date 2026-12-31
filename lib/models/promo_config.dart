@@ -15,7 +15,27 @@ enum VideoAspectRatio { portrait9x16, landscape16x9 }
 enum MockupAnimation { none, fade, slideUp, zoom, floatIdle, tilt3d }
 enum TextAnimation { none, fade, slideUp, pop, typewriter }
 enum BgType { solid, gradient }
-enum BgDirection { diagonal, vertical, horizontal }
+enum BgDirection { diagonal, vertical, horizontal, diagonalBalik, bawahAtas, tengah }
+
+/// Pilihan gradasi siap pakai (cukup gelap agar teks putih tetap terbaca).
+const List<(String, int, int)> bgPresets = [
+  ('Laut', 0xFF0E3B4F, 0xFF0A1926),
+  ('Ungu', 0xFF4C1D95, 0xFF140B2E),
+  ('Senja', 0xFF9A3412, 0xFF3B0A45),
+  ('Hutan', 0xFF065F46, 0xFF052018),
+  ('Biru', 0xFF1D4ED8, 0xFF0B1437),
+  ('Merah', 0xFF9F1239, 0xFF1F0610),
+  ('Toska', 0xFF0F766E, 0xFF0C1E3A),
+  ('Magenta', 0xFFA21CAF, 0xFF1E1B4B),
+  ('Emas', 0xFF92600A, 0xFF1C1205),
+  ('Neon', 0xFF2563EB, 0xFF7C3AED),
+  ('Aurora', 0xFF047857, 0xFF4338CA),
+  ('Koral', 0xFFBE185D, 0xFF9A3412),
+  ('Malam', 0xFF1E293B, 0xFF020617),
+  ('Kopi', 0xFF5C3A21, 0xFF170D07),
+  ('Anggur', 0xFF6B1141, 0xFF1A0B2E),
+  ('Baja', 0xFF475569, 0xFF0F172A),
+];
 enum SceneLayout { autoAlternate, textLeft, textRight, textTop }
 
 enum Motion3D { spin, tilt, flip, zoom, rise, float, none }
@@ -44,6 +64,14 @@ class PromoScene {
   final String voiceLanguage;
   final double voiceRate;
   final double voicePitch;
+  final String voiceName; // '' = suara bawaan HP
+  final double voiceVolume;
+  final String customVoicePath; // '' = pakai TTS
+
+  // Background per scene; null = otomatis (beda tiap scene)
+  final int? bgStart;
+  final int? bgEnd;
+  final BgDirection? bgDir;
 
   const PromoScene({
     required this.id,
@@ -64,6 +92,12 @@ class PromoScene {
     this.voiceLanguage = 'id-ID',
     this.voiceRate = 0.48,
     this.voicePitch = 1.0,
+    this.voiceName = '',
+    this.voiceVolume = 1.0,
+    this.customVoicePath = '',
+    this.bgStart,
+    this.bgEnd,
+    this.bgDir,
   });
 
   String get effectiveVoiceText {
@@ -96,6 +130,12 @@ class PromoScene {
     String? voiceLanguage,
     double? voiceRate,
     double? voicePitch,
+    String? voiceName,
+    double? voiceVolume,
+    String? customVoicePath,
+    int? bgStart,
+    int? bgEnd,
+    BgDirection? bgDir,
   }) {
     return PromoScene(
       id: id ?? this.id,
@@ -117,6 +157,12 @@ class PromoScene {
       voiceLanguage: voiceLanguage ?? this.voiceLanguage,
       voiceRate: voiceRate ?? this.voiceRate,
       voicePitch: voicePitch ?? this.voicePitch,
+      voiceName: voiceName ?? this.voiceName,
+      voiceVolume: voiceVolume ?? this.voiceVolume,
+      customVoicePath: customVoicePath ?? this.customVoicePath,
+      bgStart: bgStart ?? this.bgStart,
+      bgEnd: bgEnd ?? this.bgEnd,
+      bgDir: bgDir ?? this.bgDir,
     );
   }
 
@@ -139,6 +185,12 @@ class PromoScene {
         'voiceLanguage': voiceLanguage,
         'voiceRate': voiceRate,
         'voicePitch': voicePitch,
+        'voiceName': voiceName,
+        'voiceVolume': voiceVolume,
+        'customVoicePath': customVoicePath,
+        'bgStart': bgStart,
+        'bgEnd': bgEnd,
+        'bgDir': bgDir?.name,
       };
 
   static T _enumByName<T extends Enum>(
@@ -191,6 +243,15 @@ class PromoScene {
       voiceLanguage: (map['voiceLanguage'] as String?) ?? 'id-ID',
       voiceRate: ((map['voiceRate'] as num?) ?? 0.48).toDouble(),
       voicePitch: ((map['voicePitch'] as num?) ?? 1.0).toDouble(),
+      voiceName: (map['voiceName'] as String?) ?? '',
+      voiceVolume: ((map['voiceVolume'] as num?) ?? 1.0).toDouble(),
+      customVoicePath: (map['customVoicePath'] as String?) ?? '',
+      bgStart: map['bgStart'] as int?,
+      bgEnd: map['bgEnd'] as int?,
+      bgDir: map['bgDir'] == null
+          ? null
+          : _enumByName(BgDirection.values, map['bgDir'] as String?,
+              BgDirection.diagonal),
     );
   }
 }
@@ -279,23 +340,34 @@ class PromoConfig {
     );
   }
 
-  BoxDecoration get backgroundDecoration {
-    if (bgType == BgType.solid) {
-      return BoxDecoration(color: bgColor);
+  /// Warna awal, warna akhir, dan arah background untuk scene ke-[index].
+  (Color, Color, BgDirection) backgroundFor(int index) {
+    final scene = scenes[index];
+    final preset = bgPresets[index % bgPresets.length];
+    final from = Color(scene.bgStart ?? preset.$2);
+    final to = bgType == BgType.solid ? from : Color(scene.bgEnd ?? preset.$3);
+    return (from, to, scene.bgDir ?? bgDirection);
+  }
+
+  BoxDecoration decorationFor(int index) {
+    final (from, to, dir) = backgroundFor(index);
+    if (bgType == BgType.solid) return BoxDecoration(color: from);
+    if (dir == BgDirection.tengah) {
+      return BoxDecoration(
+        gradient: RadialGradient(radius: 0.9, colors: [from, to]),
+      );
     }
 
-    final (begin, end) = switch (bgDirection) {
-      BgDirection.diagonal => (Alignment.topLeft, Alignment.bottomRight),
+    final (begin, end) = switch (dir) {
       BgDirection.vertical => (Alignment.topCenter, Alignment.bottomCenter),
       BgDirection.horizontal => (Alignment.centerLeft, Alignment.centerRight),
+      BgDirection.diagonalBalik => (Alignment.topRight, Alignment.bottomLeft),
+      BgDirection.bawahAtas => (Alignment.bottomCenter, Alignment.topCenter),
+      _ => (Alignment.topLeft, Alignment.bottomRight),
     };
 
     return BoxDecoration(
-      gradient: LinearGradient(
-        begin: begin,
-        end: end,
-        colors: [bgColor, bgColorEnd],
-      ),
+      gradient: LinearGradient(begin: begin, end: end, colors: [from, to]),
     );
   }
 
