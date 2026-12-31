@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../models/promo_config.dart';
 import '../services/video_export_service.dart';
+import '../widgets/three_device_view.dart';
 
 class PromoEditorScreen extends StatefulWidget {
   final String projectName;
@@ -32,6 +33,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     with SingleTickerProviderStateMixin {
   final GlobalKey _previewBoundaryKey = GlobalKey();
   final FlutterTts _tts = FlutterTts();
+  final ThreeDeviceController _threeController = ThreeDeviceController();
 
   late final AnimationController _controller;
   late final TextEditingController _headlineController;
@@ -41,6 +43,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   late PromoConfig _config;
   int _selectedSceneIndex = 0;
   bool _playAllScenes = true;
+  bool _useThreeDMode = false;
+  String _threeDAnimMode = 'spin3d'; // 'spin3d' | 'heroTilt'
   bool _isExporting = false;
   bool _isSpeaking = false;
   double _exportProgress = 0.0;
@@ -276,6 +280,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     _controller
       ..reset()
       ..repeat();
+    if (_useThreeDMode) {
+      _threeController.resumePreview();
+    }
   }
 
   Future<void> _exportVideo() async {
@@ -380,6 +387,121 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Gagal export: $e')),
+      );
+    } finally {
+      for (final c in generatedClips) {
+        final f = File(c.filePath);
+        if (f.existsSync()) {
+          await f.delete();
+        }
+      }
+      if (mounted) {
+        setState(() => _isExporting = false);
+      }
+    }
+  }
+
+  Future<void> _exportThreeDVideo() async {
+    if (_isExporting) return;
+    if (!_threeController.isReady) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tunggu sebentar, engine 3D sedang dimuat...'),
+        ),
+      );
+      return;
+    }
+
+    await _tts.stop();
+    setState(() {
+      _isExporting = true;
+      _isSpeaking = false;
+      _exportProgress = 0.0;
+      _exportStatus = 'Menyiapkan render True 3D...';
+    });
+
+    StateSetter? dialogSetState;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          dialogSetState = setDialogState;
+          return AlertDialog(
+            title: const Text('Export True 3D MP4'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(value: _exportProgress),
+                const SizedBox(height: 12),
+                Text(
+                  '${(_exportProgress * 100).toStringAsFixed(0)}% — $_exportStatus',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+
+    final generatedClips = <SceneAudioClip>[];
+    try {
+      generatedClips.addAll(
+        await _generateSceneAudioClips((p, s) {
+          if (!mounted) return;
+          _exportProgress = p;
+          _exportStatus = s;
+          dialogSetState?.call(() {});
+        }),
+      );
+
+      final mp4Path = await VideoExportService.exportThreeDVideo(
+        threeController: _threeController,
+        durationMs: _activeScene.durationSec * 1000,
+        fps: _config.fps,
+        isLandscape: _isLandscape,
+        audioClips: generatedClips,
+        onProgress: (progress, status) {
+          if (!mounted) return;
+          _exportProgress = progress;
+          _exportStatus = status;
+          dialogSetState?.call(() {});
+        },
+      );
+
+      await Gal.putVideo(mp4Path);
+
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+
+      showDialog(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Berhasil!'),
+          content: const Text(
+            'Video True 3D MP4 sudah tersimpan di Galeri HP.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Tutup'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Share.shareXFiles([XFile(mp4Path)]),
+              icon: const Icon(Icons.share),
+              label: const Text('Share'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal export 3D: $e')),
       );
     } finally {
       for (final c in generatedClips) {
@@ -516,9 +638,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: FilledButton.icon(
-                onPressed: _isExporting ? null : _exportVideo,
+                onPressed: _isExporting
+                    ? null
+                    : (_useThreeDMode ? _exportThreeDVideo : _exportVideo),
                 icon: const Icon(Icons.download_rounded, size: 18),
-                label: const Text('Export'),
+                label: Text(_useThreeDMode ? 'Export 3D' : 'Export'),
               ),
             ),
           ],
@@ -537,10 +661,20 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                   aspectRatio: _config.numericAspectRatio,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: RepaintBoundary(
-                      key: _previewBoundaryKey,
-                      child: _buildCanvas(),
-                    ),
+                    child: _useThreeDMode
+                        ? Container(
+                            decoration: _config.backgroundDecoration,
+                            child: ThreeDeviceView(
+                              controller: _threeController,
+                              screenImagePath: _activeScene.localImagePath,
+                              phoneColor: _config.deviceColor,
+                              mode: _threeDAnimMode,
+                            ),
+                          )
+                        : RepaintBoundary(
+                            key: _previewBoundaryKey,
+                            child: _buildCanvas(),
+                          ),
                   ),
                 ),
               ),
@@ -973,8 +1107,43 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.view_in_ar_rounded),
+          title: const Text(
+            'Mode Studio True 3D (WebGL)',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+          subtitle: const Text(
+            'Bodi logam 3D, 3 kamera belakang, & pantulan cahaya studio',
+            style: TextStyle(fontSize: 11),
+          ),
+          value: _useThreeDMode,
+          onChanged: (val) => setState(() => _useThreeDMode = val),
+        ),
+        if (_useThreeDMode) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            children: [
+              ChoiceChip(
+                label: const Text('3D Spin (Belakang → Depan)'),
+                selected: _threeDAnimMode == 'spin3d',
+                onSelected: (_) =>
+                    setState(() => _threeDAnimMode = 'spin3d'),
+              ),
+              ChoiceChip(
+                label: const Text('Hero Tilt'),
+                selected: _threeDAnimMode == 'heroTilt',
+                onSelected: (_) =>
+                    setState(() => _threeDAnimMode = 'heroTilt'),
+              ),
+            ],
+          ),
+          const Divider(height: 24),
+        ],
         const Text(
-          'Model Mockup HP (Berlaku untuk Semua Scene)',
+          'Model Mockup HP (Mode 2D/2.5D)',
           style: TextStyle(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
@@ -995,7 +1164,7 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Text(
-              'Tips: Posisi teks, animasi teks, animasi mockup, dan suara diatur terpisah untuk tiap scene di tab "Scene".',
+              'Tips: Aktifkan Mode Studio True 3D untuk efek 3D penuh dengan modul kamera belakang dan export langsung lewat tombol "Export 3D".',
               style: TextStyle(fontSize: 12, color: Colors.grey[400]),
             ),
           ),
@@ -1141,9 +1310,10 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 6),
+                Text('Mode Render: ${_useThreeDMode ? "True 3D (WebGL)" : "2D/2.5D Multi-Scene"}'),
                 Text('Jumlah Scene: ${_config.scenes.length} scene'),
                 Text('Scene dengan Suara: $voicedCount scene'),
-                Text('Total Durasi: ${_config.totalDurationSec} detik'),
+                Text('Total Durasi: ${_useThreeDMode ? _activeScene.durationSec : _config.totalDurationSec} detik'),
                 Text('Resolusi Output: ${resW}x$resH @ ${_config.fps}fps'),
               ],
             ),
@@ -1151,9 +1321,15 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         ),
         const SizedBox(height: 12),
         FilledButton.icon(
-          onPressed: _isExporting ? null : _exportVideo,
+          onPressed: _isExporting
+              ? null
+              : (_useThreeDMode ? _exportThreeDVideo : _exportVideo),
           icon: const Icon(Icons.movie_creation_rounded),
-          label: const Text('Export Semua Scene ke MP4'),
+          label: Text(
+            _useThreeDMode
+                ? 'Export Scene Ini ke True 3D MP4'
+                : 'Export Semua Scene ke MP4',
+          ),
         ),
       ],
     );
@@ -1324,7 +1500,6 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         break;
     }
 
-    // Skala font menyesuaikan agar tidak terpotong di mode Teks Kiri/Kanan 9:16
     final double headlineFactor = _isLandscape
         ? 0.052
         : (isSideBySide ? 0.062 : 0.072);
