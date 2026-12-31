@@ -34,6 +34,15 @@ jobs:
             flutter create . --platforms=android
           fi
 
+      # APK release butuh izin INTERNET untuk memuat three.js (engine 3D)
+      - name: Add INTERNET permission
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'android.permission.INTERNET' "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$MANIFEST"
+          fi
+          grep -q 'android.permission.INTERNET' "$MANIFEST"
+
       - name: Generate App Icon
         run: dart run flutter_launcher_icons
 
