@@ -558,30 +558,42 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   }
 
   Widget _buildCanvas() {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final t = _controller.value;
-        return Container(
-          decoration: _config.backgroundDecoration,
-          padding: EdgeInsets.symmetric(
-            horizontal: _isLandscape ? 28 : 20,
-            vertical: _isLandscape ? 20 : 28,
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _buildAnimatedText(t),
-              const SizedBox(height: 16),
-              Expanded(child: Center(child: _buildAnimatedDevice(t))),
-            ],
-          ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final h = constraints.maxHeight;
+
+        return AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) {
+            final t = _controller.value;
+            return Container(
+              width: w,
+              height: h,
+              decoration: _config.backgroundDecoration,
+              padding: EdgeInsets.symmetric(
+                horizontal: w * 0.08,
+                vertical: h * 0.05,
+              ),
+              child: Column(
+                children: [
+                  _buildAnimatedText(t, w),
+                  SizedBox(height: h * 0.035),
+                  Expanded(
+                    child: Center(
+                      child: _buildAnimatedDevice(t),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
         );
       },
     );
   }
 
-  Widget _buildAnimatedText(double t) {
+  Widget _buildAnimatedText(double t, double canvasWidth) {
     final textColor = _config.textColor;
     final headline = _config.headline;
     final subheadline = _config.subheadline;
@@ -601,11 +613,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         break;
       case TextAnimation.slideUp:
         opacity = enterT;
-        offsetY = (1 - enterT) * 20;
+        offsetY = (1 - enterT) * 16;
         break;
       case TextAnimation.pop:
         opacity = enterT;
-        scale = 0.8 + (enterT * 0.2);
+        scale = 0.85 + (enterT * 0.15);
         break;
       case TextAnimation.typewriter:
         final chars =
@@ -614,6 +626,10 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         break;
     }
 
+    final headlineSize =
+        (canvasWidth * (_isLandscape ? 0.048 : 0.072)).clamp(10.0, 72.0);
+    final subheadlineSize = (headlineSize * 0.55).clamp(7.0, 36.0);
+
     return Opacity(
       opacity: opacity,
       child: Transform.translate(
@@ -621,24 +637,31 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         child: Transform.scale(
           scale: scale,
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Text(
                 shownHeadline,
                 textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: textColor,
-                  fontSize: _isLandscape ? 22 : 20,
+                  fontSize: headlineSize,
+                  height: 1.15,
                   fontWeight: FontWeight.bold,
                 ),
               ),
               if (subheadline.isNotEmpty) ...[
-                const SizedBox(height: 4),
+                SizedBox(height: headlineSize * 0.25),
                 Text(
                   subheadline,
                   textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: textColor.withValues(alpha: 0.85),
-                    fontSize: _isLandscape ? 13 : 12,
+                    fontSize: subheadlineSize,
+                    height: 1.2,
                   ),
                 ),
               ],
@@ -700,13 +723,19 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
 
   Widget _buildDeviceMockup() {
     final frameColor = _config.deviceColor;
-    final screenContent = _config.localImagePath != null &&
-            File(_config.localImagePath!).existsSync()
-        ? Image.file(
-            File(_config.localImagePath!),
-            fit: BoxFit.cover,
+    final hasImage = _config.localImagePath != null &&
+        File(_config.localImagePath!).existsSync();
+
+    final screenContent = hasImage
+        ? Container(
+            color: Colors.black,
             width: double.infinity,
             height: double.infinity,
+            child: Image.file(
+              File(_config.localImagePath!),
+              fit: BoxFit.contain,
+              alignment: Alignment.center,
+            ),
           )
         : Container(
             color: Colors.grey.shade900,
@@ -714,127 +743,138 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             child: const Icon(
               Icons.phone_android_rounded,
               color: Colors.white54,
-              size: 40,
+              size: 32,
             ),
           );
 
-    final (double borderWidth, double outerRadius, bool showButtons) =
-        switch (_config.mockupType) {
-      MockupType.iphonePro => (6.0, 28.0, true),
-      MockupType.galaxyUltra => (5.0, 10.0, true),
-      MockupType.pixelModern => (6.0, 22.0, true),
-      MockupType.clayMatte => (8.0, 26.0, false),
-      MockupType.glassMinimal => (2.5, 22.0, false),
-    };
-
-    final innerRadius = math.max(4.0, outerRadius - borderWidth);
-    final isGlass = _config.mockupType == MockupType.glassMinimal;
-
     return AspectRatio(
       aspectRatio: 9 / 19.5,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          if (showButtons) ...[
-            Positioned(
-              left: -2.5,
-              top: 52,
-              child: Container(
-                width: 2.5,
-                height: 20,
-                decoration: BoxDecoration(
-                  color: frameColor.withValues(alpha: 0.85),
-                  borderRadius: const BorderRadius.horizontal(
-                    left: Radius.circular(2),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final pw = constraints.maxWidth;
+          final ph = constraints.maxHeight;
+
+          final (double borderFactor, double radiusFactor, bool showButtons) =
+              switch (_config.mockupType) {
+            MockupType.iphonePro => (0.042, 0.16, true),
+            MockupType.galaxyUltra => (0.032, 0.055, true),
+            MockupType.pixelModern => (0.038, 0.12, true),
+            MockupType.clayMatte => (0.055, 0.15, false),
+            MockupType.glassMinimal => (0.018, 0.13, false),
+          };
+
+          final borderWidth = pw * borderFactor;
+          final outerRadius = pw * radiusFactor;
+          final innerRadius = math.max(2.0, outerRadius - borderWidth);
+          final isGlass = _config.mockupType == MockupType.glassMinimal;
+          final btnWidth = pw * 0.018;
+
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              if (showButtons) ...[
+                Positioned(
+                  left: -btnWidth,
+                  top: ph * 0.18,
+                  child: Container(
+                    width: btnWidth,
+                    height: ph * 0.06,
+                    decoration: BoxDecoration(
+                      color: frameColor.withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.horizontal(
+                        left: Radius.circular(btnWidth),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            Positioned(
-              left: -2.5,
-              top: 78,
-              child: Container(
-                width: 2.5,
-                height: 20,
-                decoration: BoxDecoration(
-                  color: frameColor.withValues(alpha: 0.85),
-                  borderRadius: const BorderRadius.horizontal(
-                    left: Radius.circular(2),
+                Positioned(
+                  left: -btnWidth,
+                  top: ph * 0.26,
+                  child: Container(
+                    width: btnWidth,
+                    height: ph * 0.06,
+                    decoration: BoxDecoration(
+                      color: frameColor.withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.horizontal(
+                        left: Radius.circular(btnWidth),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            Positioned(
-              right: -2.5,
-              top: 64,
-              child: Container(
-                width: 2.5,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: frameColor.withValues(alpha: 0.85),
-                  borderRadius: const BorderRadius.horizontal(
-                    right: Radius.circular(2),
+                Positioned(
+                  right: -btnWidth,
+                  top: ph * 0.22,
+                  child: Container(
+                    width: btnWidth,
+                    height: ph * 0.09,
+                    decoration: BoxDecoration(
+                      color: frameColor.withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.horizontal(
+                        right: Radius.circular(btnWidth),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ),
-          ],
-          Container(
-            padding: EdgeInsets.all(borderWidth),
-            decoration: BoxDecoration(
-              color: isGlass ? frameColor.withValues(alpha: 0.45) : frameColor,
-              borderRadius: BorderRadius.circular(outerRadius),
-              border: isGlass
-                  ? Border.all(
-                      color: Colors.white.withValues(alpha: 0.35),
-                      width: 1.2,
-                    )
-                  : null,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.45),
-                  blurRadius: 24,
-                  offset: const Offset(0, 12),
                 ),
               ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(innerRadius),
-              child: Stack(
-                children: [
-                  screenContent,
-                  if (_config.mockupType == MockupType.iphonePro)
-                    Align(
-                      alignment: Alignment.topCenter,
-                      child: Container(
-                        margin: const EdgeInsets.only(top: 7),
-                        width: 46,
-                        height: 12,
-                        decoration: BoxDecoration(
-                          color: Colors.black,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
+              Container(
+                padding: EdgeInsets.all(borderWidth),
+                decoration: BoxDecoration(
+                  color:
+                      isGlass ? frameColor.withValues(alpha: 0.45) : frameColor,
+                  borderRadius: BorderRadius.circular(outerRadius),
+                  border: isGlass
+                      ? Border.all(
+                          color: Colors.white.withValues(alpha: 0.35),
+                          width: math.max(0.8, pw * 0.008),
+                        )
+                      : null,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      blurRadius: pw * 0.16,
+                      offset: Offset(0, pw * 0.08),
                     ),
-                  if (_config.mockupType == MockupType.galaxyUltra ||
-                      _config.mockupType == MockupType.pixelModern)
-                    Align(
-                      alignment: Alignment.topCenter,
-                      child: Container(
-                        margin: const EdgeInsets.only(top: 7),
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: Colors.black,
-                          shape: BoxShape.circle,
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(innerRadius),
+                  child: Stack(
+                    children: [
+                      screenContent,
+                      if (_config.mockupType == MockupType.iphonePro)
+                        Align(
+                          alignment: Alignment.topCenter,
+                          child: Container(
+                            margin: EdgeInsets.only(top: ph * 0.02),
+                            width: pw * 0.30,
+                            height: ph * 0.032,
+                            decoration: BoxDecoration(
+                              color: Colors.black,
+                              borderRadius: BorderRadius.circular(pw * 0.05),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                ],
+                      if (_config.mockupType == MockupType.galaxyUltra ||
+                          _config.mockupType == MockupType.pixelModern)
+                        Align(
+                          alignment: Alignment.topCenter,
+                          child: Container(
+                            margin: EdgeInsets.only(top: ph * 0.018),
+                            width: pw * 0.045,
+                            height: pw * 0.045,
+                            decoration: const BoxDecoration(
+                              color: Colors.black,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
