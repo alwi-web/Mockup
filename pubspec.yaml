@@ -36,7 +36,72 @@ flutter:
     - assets/app_icon.png
     - assets/three_mockup.html
     - assets/three.min.js
+    - assets/fonts.js
     - assets/sfx/
+
+  fonts:
+    - family: Poppins
+      fonts:
+        - asset: assets/fonts/poppins-400.ttf
+          weight: 400
+        - asset: assets/fonts/poppins-700.ttf
+          weight: 700
+    - family: Montserrat
+      fonts:
+        - asset: assets/fonts/montserrat-400.ttf
+          weight: 400
+        - asset: assets/fonts/montserrat-700.ttf
+          weight: 700
+    - family: Playfair
+      fonts:
+        - asset: assets/fonts/playfair-display-400.ttf
+          weight: 400
+        - asset: assets/fonts/playfair-display-700.ttf
+          weight: 700
+    - family: Bebas
+      fonts:
+        - asset: assets/fonts/bebas-neue-400.ttf
+          weight: 400
+    - family: Oswald
+      fonts:
+        - asset: assets/fonts/oswald-400.ttf
+          weight: 400
+        - asset: assets/fonts/oswald-700.ttf
+          weight: 700
+    - family: Anton
+      fonts:
+        - asset: assets/fonts/anton-400.ttf
+          weight: 400
+    - family: Raleway
+      fonts:
+        - asset: assets/fonts/raleway-400.ttf
+          weight: 400
+        - asset: assets/fonts/raleway-700.ttf
+          weight: 700
+    - family: SpaceGrotesk
+      fonts:
+        - asset: assets/fonts/space-grotesk-400.ttf
+          weight: 400
+        - asset: assets/fonts/space-grotesk-700.ttf
+          weight: 700
+    - family: Righteous
+      fonts:
+        - asset: assets/fonts/righteous-400.ttf
+          weight: 400
+    - family: Pacifico
+      fonts:
+        - asset: assets/fonts/pacifico-400.ttf
+          weight: 400
+    - family: Lobster
+      fonts:
+        - asset: assets/fonts/lobster-400.ttf
+          weight: 400
+    - family: Dancing
+      fonts:
+        - asset: assets/fonts/dancing-script-400.ttf
+          weight: 400
+        - asset: assets/fonts/dancing-script-700.ttf
+          weight: 700
 
 flutter_launcher_icons:
   android: true

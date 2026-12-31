@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_selector/file_selector.dart';
@@ -645,6 +646,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       'subheadline': scene.subheadline,
       'layout': layout.name,
       'textAnim': scene.textAnimation.name,
+      'font': scene.fontFamily,
+      'textFx': scene.textEffect.name,
       'textColor': '#${argb.toRadixString(16).padLeft(8, '0').substring(2)}',
       'motion': scene.motion3d.name,
       'fx': scene.effect3d.name,
@@ -864,6 +867,12 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         TextAnimation.slideUp => 'Slide Up',
         TextAnimation.pop => 'Pop',
         TextAnimation.typewriter => 'Typewriter',
+        TextAnimation.slideLeft => 'Geser Samping',
+        TextAnimation.zoomOut => 'Zoom Masuk',
+        TextAnimation.bounce => 'Memantul',
+        TextAnimation.blurIn => 'Dari Buram',
+        TextAnimation.wordByWord => 'Kata per Kata',
+        TextAnimation.flicker => 'Kedip Neon',
       };
 
   String _bgDirLabel(BgDirection dir) => switch (dir) {
@@ -1252,6 +1261,55 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 14),
+        const Text('Font',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final font in textFonts)
+              ChoiceChip(
+                label: Text(font.isEmpty ? 'Bawaan' : font,
+                    style: TextStyle(
+                        fontFamily: font.isEmpty ? null : font)),
+                selected: scene.fontFamily == font,
+                onSelected: (_) {
+                  _updateActiveScene(scene.copyWith(fontFamily: font));
+                  _replayAnimation();
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        const Text('Efek Tulisan',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final effect in TextEffect.values)
+              ChoiceChip(
+                label: Text(const [
+                  'Polos', 'Bayangan', 'Neon', 'Garis Tepi', 'Gradasi',
+                  'Stabilo',
+                ][effect.index]),
+                selected: scene.textEffect == effect,
+                onSelected: (_) =>
+                    _updateActiveScene(scene.copyWith(textEffect: effect)),
+              ),
+          ],
+        ),
+        TextButton.icon(
+          icon: const Icon(Icons.copy_all_rounded),
+          label: const Text('Samakan gaya teks ke semua scene'),
+          onPressed: () => _updateConfig(_config.copyWith(scenes: [
+            for (final s in _config.scenes)
+              s.copyWith(
+                fontFamily: scene.fontFamily,
+                textEffect: scene.textEffect,
+                textAnimation: scene.textAnimation,
+              ),
+          ])),
         ),
         const SizedBox(height: 14),
         Row(
@@ -2096,6 +2154,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
 
     double opacity = 1.0;
     double offsetY = 0.0;
+    double offsetX = 0.0;
+    double blur = 0.0;
     double scale = 1.0;
     String shownHeadline = headline;
 
@@ -2120,6 +2180,33 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             (headline.length * enterT).round().clamp(0, headline.length);
         shownHeadline = headline.substring(0, chars);
         break;
+      case TextAnimation.slideLeft:
+        opacity = enterT;
+        offsetX = (1 - enterT) * -canvasWidth * 0.08;
+        break;
+      case TextAnimation.zoomOut:
+        opacity = enterT;
+        scale = 1.35 - (enterT * 0.35);
+        break;
+      case TextAnimation.bounce:
+        final p = (t / 0.25).clamp(0.0, 1.0);
+        opacity = (p * 4).clamp(0.0, 1.0);
+        offsetY = (1 - Curves.bounceOut.transform(p)) * -canvasWidth * 0.08;
+        break;
+      case TextAnimation.blurIn:
+        opacity = enterT;
+        blur = (1 - enterT) * canvasWidth * 0.02;
+        break;
+      case TextAnimation.wordByWord:
+        final words = headline.split(' ');
+        final count =
+            (words.length * (t / 0.4).clamp(0.0, 1.0)).ceil();
+        shownHeadline = words.take(count).join(' ');
+        break;
+      case TextAnimation.flicker:
+        final p = (t / 0.25).clamp(0.0, 1.0);
+        opacity = p >= 1 || (p * 12).floor().isOdd ? 1.0 : 0.15;
+        break;
     }
 
     final double headlineFactor = _isLandscape
@@ -2133,43 +2220,111 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       _ => CrossAxisAlignment.center,
     };
 
+    final fx = scene.textEffect;
+    final family = scene.fontFamily.isEmpty ? null : scene.fontFamily;
+    final shadows = switch (fx) {
+      TextEffect.shadow => [
+          Shadow(
+            color: Colors.black.withValues(alpha: 0.6),
+            blurRadius: headlineSize * 0.15,
+            offset: Offset(0, headlineSize * 0.06),
+          ),
+        ],
+      TextEffect.glow => [
+          Shadow(
+              color: const Color(0xFF22D3EE), blurRadius: headlineSize * 0.25),
+          Shadow(
+              color: const Color(0xFF22D3EE), blurRadius: headlineSize * 0.5),
+        ],
+      _ => const <Shadow>[],
+    };
+    final headStyle = TextStyle(
+      fontFamily: family,
+      fontSize: headlineSize,
+      height: 1.15,
+      fontWeight: FontWeight.bold,
+    );
+
+    // Sisa teks dibuat transparan agar susunan baris tidak meloncat.
+    Widget headText(TextStyle style) => Text.rich(
+          TextSpan(children: [
+            TextSpan(text: shownHeadline),
+            TextSpan(
+              text: headline.substring(shownHeadline.length),
+              style: const TextStyle(
+                color: Colors.transparent,
+                backgroundColor: Colors.transparent,
+                shadows: [],
+              ),
+            ),
+          ]),
+          textAlign: align,
+          style: style,
+        );
+
+    Widget head = headText(headStyle.copyWith(
+      color: fx == TextEffect.highlight ? Colors.black : textColor,
+      backgroundColor:
+          fx == TextEffect.highlight ? const Color(0xFFFACC15) : null,
+      shadows: shadows,
+    ));
+    if (fx == TextEffect.gradient) {
+      head = ShaderMask(
+        blendMode: BlendMode.srcIn,
+        shaderCallback: (rect) => const LinearGradient(
+          colors: [Color(0xFFFDE047), Color(0xFFF472B6)],
+        ).createShader(rect),
+        child: head,
+      );
+    } else if (fx == TextEffect.outline) {
+      head = Stack(
+        children: [
+          headText(headStyle.copyWith(
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = headlineSize * 0.14
+              ..strokeJoin = StrokeJoin.round
+              ..color = Colors.black,
+          )),
+          head,
+        ],
+      );
+    }
+
+    Widget block = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: crossAlign,
+      children: [
+        head,
+        if (subheadline.isNotEmpty) ...[
+          SizedBox(height: headlineSize * 0.30),
+          Text(
+            subheadline,
+            textAlign: align,
+            softWrap: true,
+            style: TextStyle(
+              fontFamily: family,
+              color: textColor.withValues(alpha: 0.82),
+              fontSize: subheadlineSize,
+              height: 1.25,
+              shadows: shadows,
+            ),
+          ),
+        ],
+      ],
+    );
+    if (blur > 0.05) {
+      block = ImageFiltered(
+        imageFilter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+        child: block,
+      );
+    }
+
     return Opacity(
       opacity: opacity,
       child: Transform.translate(
-        offset: Offset(0, offsetY),
-        child: Transform.scale(
-          scale: scale,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: crossAlign,
-            children: [
-              Text(
-                shownHeadline,
-                textAlign: align,
-                softWrap: true,
-                style: TextStyle(
-                  color: textColor,
-                  fontSize: headlineSize,
-                  height: 1.15,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              if (subheadline.isNotEmpty) ...[
-                SizedBox(height: headlineSize * 0.30),
-                Text(
-                  subheadline,
-                  textAlign: align,
-                  softWrap: true,
-                  style: TextStyle(
-                    color: textColor.withValues(alpha: 0.82),
-                    fontSize: subheadlineSize,
-                    height: 1.25,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
+        offset: Offset(offsetX, offsetY),
+        child: Transform.scale(scale: scale, child: block),
       ),
     );
   }

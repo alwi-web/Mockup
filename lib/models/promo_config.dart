@@ -13,7 +13,18 @@ enum MockupType {
 
 enum VideoAspectRatio { portrait9x16, landscape16x9 }
 enum MockupAnimation { none, fade, slideUp, zoom, floatIdle, tilt3d }
-enum TextAnimation { none, fade, slideUp, pop, typewriter }
+enum TextAnimation {
+  none, fade, slideUp, pop, typewriter,
+  slideLeft, zoomOut, bounce, blurIn, wordByWord, flicker,
+}
+
+enum TextEffect { none, shadow, glow, outline, gradient, highlight }
+
+/// Font bawaan ('' = font HP). Nama harus sama dengan pubspec.yaml.
+const List<String> textFonts = [
+  '', 'Poppins', 'Montserrat', 'Playfair', 'Bebas', 'Oswald', 'Anton',
+  'Raleway', 'SpaceGrotesk', 'Righteous', 'Pacifico', 'Lobster', 'Dancing',
+];
 enum BgType { solid, gradient }
 enum BgDirection { diagonal, vertical, horizontal, diagonalBalik, bawahAtas, tengah }
 
@@ -72,6 +83,8 @@ class PromoScene {
   final String customVoicePath; // '' = pakai TTS
 
   // Background per scene; null = otomatis (beda tiap scene)
+  final String fontFamily;
+  final TextEffect textEffect;
   final int? bgStart;
   final int? bgEnd;
   final BgDirection? bgDir;
@@ -98,6 +111,8 @@ class PromoScene {
     this.voiceName = '',
     this.voiceVolume = 1.0,
     this.customVoicePath = '',
+    this.fontFamily = '',
+    this.textEffect = TextEffect.none,
     this.bgStart,
     this.bgEnd,
     this.bgDir,
@@ -136,6 +151,8 @@ class PromoScene {
     String? voiceName,
     double? voiceVolume,
     String? customVoicePath,
+    String? fontFamily,
+    TextEffect? textEffect,
     int? bgStart,
     int? bgEnd,
     BgDirection? bgDir,
@@ -163,6 +180,8 @@ class PromoScene {
       voiceName: voiceName ?? this.voiceName,
       voiceVolume: voiceVolume ?? this.voiceVolume,
       customVoicePath: customVoicePath ?? this.customVoicePath,
+      fontFamily: fontFamily ?? this.fontFamily,
+      textEffect: textEffect ?? this.textEffect,
       bgStart: bgStart ?? this.bgStart,
       bgEnd: bgEnd ?? this.bgEnd,
       bgDir: bgDir ?? this.bgDir,
@@ -191,6 +210,8 @@ class PromoScene {
         'voiceName': voiceName,
         'voiceVolume': voiceVolume,
         'customVoicePath': customVoicePath,
+        'fontFamily': fontFamily,
+        'textEffect': textEffect.name,
         'bgStart': bgStart,
         'bgEnd': bgEnd,
         'bgDir': bgDir?.name,
@@ -249,6 +270,9 @@ class PromoScene {
       voiceName: (map['voiceName'] as String?) ?? '',
       voiceVolume: ((map['voiceVolume'] as num?) ?? 1.0).toDouble(),
       customVoicePath: (map['customVoicePath'] as String?) ?? '',
+      fontFamily: (map['fontFamily'] as String?) ?? '',
+      textEffect: _enumByName(
+          TextEffect.values, map['textEffect'] as String?, TextEffect.none),
       bgStart: map['bgStart'] as int?,
       bgEnd: map['bgEnd'] as int?,
       bgDir: map['bgDir'] == null
