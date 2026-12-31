@@ -128,27 +128,12 @@
     screenMesh.position.z = phoneDepth / 2 + 0.027;
     phone.add(screenMesh);
 
-    // 3. Modul Kamera Belakang (3 Lensa + Flash)
-    const bumpGeo = new THREE.ExtrudeGeometry(
-      roundedRectShape(0.68, 0.72, 0.14),
-      {
-        depth: 0.045,
-        bevelEnabled: true,
-        bevelThickness: 0.015,
-        bevelSize: 0.015,
-        bevelSegments: 4,
-      }
-    );
-    bumpGeo.center();
+    // 3. Kamera belakang & lubang kamera depan, satu grup per model
     const bumpMat = new THREE.MeshStandardMaterial({
       color: 0x13171f,
       metalness: 0.75,
       roughness: 0.28,
     });
-    const bump = new THREE.Mesh(bumpGeo, bumpMat);
-    bump.position.set(0.32, 1.12, -(phoneDepth / 2 + 0.048));
-    phone.add(bump);
-
     const lensRingMat = new THREE.MeshStandardMaterial({
       color: 0x3b4252,
       metalness: 0.95,
@@ -159,36 +144,66 @@
       metalness: 0.9,
       roughness: 0.05,
     });
-    const lensPositions = [
-      [0.48, 1.29],
-      [0.48, 0.95],
-      [0.18, 1.12],
-    ];
-    for (const [lx, ly] of lensPositions) {
-      const ring = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.115, 0.115, 0.03, 32),
-        lensRingMat
-      );
-      ring.rotation.x = Math.PI / 2;
-      ring.position.set(lx, ly, -(phoneDepth / 2 + 0.08));
-      phone.add(ring);
+    const flashMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
+    const cutoutMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+    const backZ = -(phoneDepth / 2 + 0.025);
 
-      const glass = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.085, 0.085, 0.032, 32),
-        lensGlassMat
-      );
-      glass.rotation.x = Math.PI / 2;
-      glass.position.set(lx, ly, -(phoneDepth / 2 + 0.082));
-      phone.add(glass);
+    function addPlate(group, w, h, r, x, y) {
+      const geo = new THREE.ExtrudeGeometry(roundedRectShape(w, h, r), {
+        depth: 0.045,
+        bevelEnabled: true,
+        bevelThickness: 0.015,
+        bevelSize: 0.015,
+        bevelSegments: 4,
+      });
+      geo.center();
+      const plate = new THREE.Mesh(geo, bumpMat);
+      plate.position.set(x, y, backZ - 0.023);
+      group.add(plate);
     }
 
-    const flash = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.04, 0.04, 0.02, 24),
-      new THREE.MeshBasicMaterial({ color: 0xfff3c4 })
-    );
-    flash.rotation.x = Math.PI / 2;
-    flash.position.set(0.18, 1.33, -(phoneDepth / 2 + 0.08));
-    phone.add(flash);
+    function addDisc(group, radius, height, material, x, y, z) {
+      const disc = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius, height, 32),
+        material
+      );
+      disc.rotation.x = Math.PI / 2;
+      disc.position.set(x, y, z);
+      group.add(disc);
+    }
+
+    function addLens(group, x, y, radius) {
+      addDisc(group, radius, 0.03, lensRingMat, x, y, backZ - 0.065);
+      addDisc(group, radius * 0.74, 0.032, lensGlassMat, x, y, backZ - 0.067);
+    }
+
+    function addCutout(group, w, h, y) {
+      const geo = new THREE.ShapeGeometry(
+        roundedRectShape(w, h, Math.min(w, h) / 2 - 0.001)
+      );
+      const cutout = new THREE.Mesh(geo, cutoutMat);
+      cutout.position.set(0, y, phoneDepth / 2 + 0.029);
+      group.add(cutout);
+    }
+
+    // Samsung Galaxy S26: 3 lensa vertikal
+    const samsung = new THREE.Group();
+    addPlate(samsung, 0.3, 0.98, 0.149, 0.48, 1.03);
+    for (const y of [1.33, 1.03, 0.73]) addLens(samsung, 0.48, y, 0.115);
+    addDisc(samsung, 0.035, 0.02, flashMat, 0.2, 1.33, backZ - 0.01);
+    addCutout(samsung, 0.075, 0.075, 1.46);
+
+    // iPhone Pro: plateau selebar bodi, 3 lensa segitiga, Dynamic Island
+    const iphone = new THREE.Group();
+    addPlate(iphone, 1.4, 0.8, 0.2, 0, 1.13);
+    addLens(iphone, 0.5, 1.32, 0.15);
+    addLens(iphone, 0.5, 0.95, 0.15);
+    addLens(iphone, 0.18, 1.135, 0.15);
+    addDisc(iphone, 0.05, 0.02, flashMat, -0.5, 1.32, backZ - 0.065);
+    addCutout(iphone, 0.42, 0.11, 1.44);
+
+    iphone.visible = false;
+    phone.add(samsung, iphone);
 
     // 4. Tombol Samping
     const btnGeo = new THREE.BoxGeometry(0.035, 0.36, 0.05);
@@ -204,6 +219,103 @@
     volDown.position.set(-phoneW / 2 - 0.028, 0.35, 0);
     phone.add(volDown);
 
+    // 5. Laptop & MacBook
+    const LID_W = 2.8, LID_H = 1.82, BASE_D = 1.85;
+    const lidMat = new THREE.MeshStandardMaterial({ color: 0x1c212b, metalness: 0.8, roughness: 0.3 });
+    const macMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 0.8, roughness: 0.32 });
+    const keyMat = new THREE.MeshStandardMaterial({ color: 0x0b0d12, metalness: 0.2, roughness: 0.7 });
+    const laptopScreens = [];
+
+    function slab(w, h, depth, r, material) {
+      const geo = new THREE.ExtrudeGeometry(roundedRectShape(w, h, r), {
+        depth, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 3,
+      });
+      geo.center();
+      return new THREE.Mesh(geo, material);
+    }
+
+    function flat(w, h, r, material, x, y, z) {
+      const mesh = new THREE.Mesh(new THREE.ShapeGeometry(roundedRectShape(w, h, r)), material);
+      mesh.position.set(x, y, z);
+      return mesh;
+    }
+
+    function buildLaptop(isMac) {
+      const group = new THREE.Group();
+      const inner = new THREE.Group();
+      inner.position.set(0, 0, -0.45); // pusatkan putaran
+      group.add(inner);
+      const material = isMac ? macMat : lidMat;
+      const bezel = isMac ? 0.05 : 0.08;
+      const chin = isMac ? 0.07 : 0.18;
+
+      // Layar (engsel di bawah, sedikit rebah ke belakang)
+      const lid = new THREE.Group();
+      lid.position.set(0, -0.8, 0);
+      lid.rotation.x = -0.14;
+      inner.add(lid);
+      const shell = slab(LID_W, LID_H, 0.045, 0.09, material);
+      shell.position.y = LID_H / 2;
+      lid.add(shell);
+
+      const front = 0.036;
+      lid.add(flat(LID_W - 0.04, LID_H - 0.04, 0.07, cutoutMat, 0, LID_H / 2, front));
+
+      const areaW = LID_W - bezel * 2;
+      const areaH = LID_H - bezel - chin;
+      const areaY = chin + areaH / 2;
+      const emptyMat = new THREE.MeshBasicMaterial({ color: 0x111827 });
+      lid.add(flat(areaW, areaH, 0.01, emptyMat, 0, areaY, front + 0.001));
+
+      // Gambar dipasang utuh (contain) supaya tidak gepeng
+      const imageMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+      const image = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), imageMat);
+      image.position.set(0, areaY, front + 0.002);
+      image.visible = false;
+      lid.add(image);
+      laptopScreens.push({ image, imageMat, areaW, areaH });
+
+      if (isMac) {
+        lid.add(flat(0.3, 0.075, 0.025, cutoutMat, 0, LID_H - bezel - 0.03, front + 0.003));
+      } else {
+        lid.add(flat(0.03, 0.03, 0.014, keyMat, 0, LID_H - bezel / 2, front + 0.003));
+      }
+
+      // Alas dengan keyboard & trackpad
+      const base = slab(LID_W, BASE_D, 0.07, 0.1, material);
+      base.rotation.x = -Math.PI / 2;
+      base.position.set(0, -0.85, BASE_D / 2);
+      inner.add(base);
+
+      const top = -0.85 + 0.035 + 0.014;
+      for (let row = 0; row < 5; row++) {
+        for (let col = 0; col < 13; col++) {
+          const key = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.015, 0.14), keyMat);
+          key.position.set((col - 6) * 0.19, top, 0.22 + row * 0.18);
+          inner.add(key);
+        }
+      }
+      const pad = flat(0.95, 0.56, 0.05, keyMat, 0, top, 1.45);
+      pad.rotation.x = -Math.PI / 2;
+      inner.add(pad);
+
+      group.visible = false;
+      scene.add(group);
+      return group;
+    }
+
+    const laptop = buildLaptop(false);
+    const macbook = buildLaptop(true);
+    const devices = { samsung: phone, iphone: phone, laptop, macbook };
+    let device = phone;
+
+    window.setModel = (model) => {
+      device = devices[model] || phone;
+      for (const item of [phone, laptop, macbook]) item.visible = item === device;
+      samsung.visible = model !== 'iphone';
+      iphone.visible = model === 'iphone';
+    };
+
     // Variabel animasi
     let isManualExport = false;
     let startTime = performance.now();
@@ -213,6 +325,8 @@
     window.setPhoneColor = (hex) => {
       bodyMat.color.set(hex);
       bumpMat.color.set(hex).multiplyScalar(0.75);
+      lidMat.color.set(hex);
+      macMat.color.set(hex).lerp(new THREE.Color(0xffffff), 0.35);
     };
 
     window.setScreenImage = (dataUrl) => {
@@ -222,6 +336,14 @@
         screenMat.map = tex;
         screenMat.color.set(0xffffff);
         screenMat.needsUpdate = true;
+        const aspect = tex.image.width / tex.image.height;
+        for (const { image, imageMat, areaW, areaH } of laptopScreens) {
+          const w = Math.min(areaW, areaH * aspect);
+          image.scale.set(w, w / aspect, 1);
+          imageMat.map = tex;
+          imageMat.needsUpdate = true;
+          image.visible = true;
+        }
         renderer.render(scene, camera);
       });
     };
@@ -232,23 +354,57 @@
       if (mode === 'spin3d') {
         // Mulai dari belakang (mirip PromoGen) lalu berputar mulus ke depan
         const ease = 1 - Math.pow(1 - Math.min(t / 0.65, 1), 3);
-        phone.rotation.y = Math.PI * (1 - ease) + Math.sin(t * Math.PI * 2) * 0.08;
-        phone.rotation.x = Math.sin(ease * Math.PI) * -0.18;
-        phone.position.y = Math.sin(t * Math.PI * 2) * 0.08;
+        device.rotation.y = Math.PI * (1 - ease) + Math.sin(t * Math.PI * 2) * 0.08;
+        device.rotation.x = Math.sin(ease * Math.PI) * -0.18;
+        device.position.y = Math.sin(t * Math.PI * 2) * 0.08;
         camera.position.z = 5.4 + ease * 0.8;
       } else {
-        phone.rotation.y = Math.sin(t * Math.PI * 2) * 0.35;
-        phone.rotation.x = Math.cos(t * Math.PI * 2) * 0.08;
-        phone.position.y = Math.sin(t * Math.PI * 2) * 0.08;
+        device.rotation.y = Math.sin(t * Math.PI * 2) * 0.35;
+        device.rotation.x = Math.cos(t * Math.PI * 2) * 0.08;
+        device.position.y = Math.sin(t * Math.PI * 2) * 0.08;
         camera.position.z = 6.0;
       }
+
+      // Laptop lebih lebar: dimiringkan agar keyboard terlihat & diperkecil agar muat
+      if (device === phone) {
+        device.scale.setScalar(1);
+      } else {
+        device.rotation.x += 0.32;
+        const visibleWidth = 2 * 6 * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
+        device.scale.setScalar(Math.min(1, (visibleWidth * 0.82) / LID_W));
+      }
+    }
+
+    // Background video: frame WebGL transparan, jadi digambar ulang di atas warna project
+    let background = { from: '#0b1628', to: '#0b1628', dir: 'vertical' };
+    const outCanvas = document.createElement('canvas');
+
+    window.setBackground = (from, to, dir) => { background = { from, to, dir }; };
+
+    function composeFrame(source) {
+      const w = source.width, h = source.height;
+      outCanvas.width = w;
+      outCanvas.height = h;
+      const ctx = outCanvas.getContext('2d');
+      const end = {
+        diagonal: [w, h],
+        vertical: [0, h],
+        horizontal: [w, 0],
+      }[background.dir] || [0, h];
+      const gradient = ctx.createLinearGradient(0, 0, end[0], end[1]);
+      gradient.addColorStop(0, background.from);
+      gradient.addColorStop(1, background.to);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(source, 0, 0);
+      return outCanvas.toDataURL('image/png');
     }
 
     window.captureFrame = (t) => {
       isManualExport = true;
       applyPose(t);
       renderer.render(scene, camera);
-      const dataUrl = renderer.domElement.toDataURL('image/png');
+      const dataUrl = composeFrame(renderer.domElement);
       if (window.FrameChannel) {
         window.FrameChannel.postMessage(dataUrl);
       }
