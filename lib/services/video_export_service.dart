@@ -8,6 +8,16 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+class SceneAudioClip {
+  final String filePath;
+  final int startMs;
+
+  const SceneAudioClip({
+    required this.filePath,
+    required this.startMs,
+  });
+}
+
 class VideoExportService {
   static Future<String> exportPromoVideo({
     required GlobalKey boundaryKey,
@@ -16,6 +26,7 @@ class VideoExportService {
     required int fps,
     required bool isLandscape,
     required void Function(double progress, String status) onProgress,
+    List<SceneAudioClip> audioClips = const [],
   }) async {
     final tempDir = await getTemporaryDirectory();
     final sessionId = DateTime.now().millisecondsSinceEpoch;
@@ -26,7 +37,6 @@ class VideoExportService {
     final int targetWidth = isLandscape ? 1920 : 1080;
     final int targetHeight = isLandscape ? 1080 : 1920;
 
-    // Mendukung hingga 60 detik @ 60fps (3.600 frame)
     final int totalFrames = ((durationMs / 1000) * fps).ceil().clamp(1, 3600);
 
     await WakelockPlus.enable();
@@ -72,23 +82,73 @@ class VideoExportService {
         );
       }
 
-      onProgress(0.85, 'Menggabungkan frame menjadi MP4 Full HD...');
+      onProgress(0.85, 'Menggabungkan frame & suara menjadi MP4...');
 
-      final command = [
+      // Filter hanya file audio yang benar-benar ada
+      final validAudio = audioClips
+          .where((c) => File(c.filePath).existsSync())
+          .toList();
+
+      final args = <String>[
         '-y',
         '-framerate $fps',
         '-i "${framesDir.path}/frame_%05d.png"',
-        '-vf "scale=$targetWidth:$targetHeight:force_original_aspect_ratio=decrease,pad=$targetWidth:$targetHeight:(ow-iw)/2:(oh-ih)/2"',
-        '-c:v libx264',
-        '-level:v 4.2',
-        '-pix_fmt yuv420p',
-        '-movflags +faststart',
-        '-preset medium',
-        '-crf 20',
-        '"$outputPath"',
-      ].join(' ');
+      ];
 
-      final session = await FFmpegKit.execute(command);
+      if (validAudio.isEmpty) {
+        args.addAll([
+          '-vf "scale=$targetWidth:$targetHeight:force_original_aspect_ratio=decrease,pad=$targetWidth:$targetHeight:(ow-iw)/2:(oh-ih)/2"',
+          '-c:v libx264',
+          '-level:v 4.2',
+          '-pix_fmt yuv420p',
+          '-movflags +faststart',
+          '-preset medium',
+          '-crf 20',
+          '"$outputPath"',
+        ]);
+      } else {
+        for (final clip in validAudio) {
+          args.add('-i "${clip.filePath}"');
+        }
+
+        final filters = <String>[];
+        final labels = <String>[];
+        for (int i = 0; i < validAudio.length; i++) {
+          final delay = validAudio[i].startMs;
+          final inputIndex = i + 1;
+          final label = '[a$i]';
+          filters.add('[$inputIndex:a]adelay=$delay|$delay$label');
+          labels.add(label);
+        }
+
+        if (validAudio.length == 1) {
+          filters.add('${labels.first}apad[aout]');
+        } else {
+          filters.add(
+            '${labels.join()}amix=inputs=${validAudio.length}:duration=longest:dropout_transition=0,apad[aout]',
+          );
+        }
+
+        final durSec = (durationMs / 1000).toStringAsFixed(2);
+        args.addAll([
+          '-filter_complex "${filters.join(';')}"',
+          '-map 0:v',
+          '-map "[aout]"',
+          '-vf "scale=$targetWidth:$targetHeight:force_original_aspect_ratio=decrease,pad=$targetWidth:$targetHeight:(ow-iw)/2:(oh-ih)/2"',
+          '-c:v libx264',
+          '-level:v 4.2',
+          '-pix_fmt yuv420p',
+          '-c:a aac',
+          '-b:a 128k',
+          '-t $durSec',
+          '-movflags +faststart',
+          '-preset medium',
+          '-crf 20',
+          '"$outputPath"',
+        ]);
+      }
+
+      final session = await FFmpegKit.execute(args.join(' '));
       final returnCode = await session.getReturnCode();
 
       if (!ReturnCode.isSuccess(returnCode)) {
