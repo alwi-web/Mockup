@@ -92,6 +92,13 @@ class PromoScene {
   final String extraImage2;
   final double deviceSize; // 1.0 = ukuran normal
   final double textSize;
+  final bool hideDevice; // hanya tulisan
+  final int headColor; // 0 = ikut warna teks global
+  final int subColor;
+  final double textDx; // geseran tulisan, bagian dari lebar/tinggi video
+  final double textDy;
+  final double deviceDx; // geseran mockup
+  final double deviceDy;
   final int? bgStart;
   final int? bgEnd;
   final BgDirection? bgDir;
@@ -125,6 +132,13 @@ class PromoScene {
     this.extraImage2 = '',
     this.deviceSize = 1.0,
     this.textSize = 1.0,
+    this.hideDevice = false,
+    this.headColor = 0,
+    this.subColor = 0,
+    this.textDx = 0.0,
+    this.textDy = 0.0,
+    this.deviceDx = 0.0,
+    this.deviceDy = 0.0,
     this.bgStart,
     this.bgEnd,
     this.bgDir,
@@ -170,6 +184,13 @@ class PromoScene {
     String? extraImage2,
     double? deviceSize,
     double? textSize,
+    bool? hideDevice,
+    int? headColor,
+    int? subColor,
+    double? textDx,
+    double? textDy,
+    double? deviceDx,
+    double? deviceDy,
     int? bgStart,
     int? bgEnd,
     BgDirection? bgDir,
@@ -204,6 +225,13 @@ class PromoScene {
       extraImage2: extraImage2 ?? this.extraImage2,
       deviceSize: deviceSize ?? this.deviceSize,
       textSize: textSize ?? this.textSize,
+      hideDevice: hideDevice ?? this.hideDevice,
+      headColor: headColor ?? this.headColor,
+      subColor: subColor ?? this.subColor,
+      textDx: textDx ?? this.textDx,
+      textDy: textDy ?? this.textDy,
+      deviceDx: deviceDx ?? this.deviceDx,
+      deviceDy: deviceDy ?? this.deviceDy,
       bgStart: bgStart ?? this.bgStart,
       bgEnd: bgEnd ?? this.bgEnd,
       bgDir: bgDir ?? this.bgDir,
@@ -239,6 +267,13 @@ class PromoScene {
         'extraImage2': extraImage2,
         'deviceSize': deviceSize,
         'textSize': textSize,
+        'hideDevice': hideDevice,
+        'headColor': headColor,
+        'subColor': subColor,
+        'textDx': textDx,
+        'textDy': textDy,
+        'deviceDx': deviceDx,
+        'deviceDy': deviceDy,
         'bgStart': bgStart,
         'bgEnd': bgEnd,
         'bgDir': bgDir?.name,
@@ -306,6 +341,13 @@ class PromoScene {
       extraImage2: (map['extraImage2'] as String?) ?? '',
       deviceSize: ((map['deviceSize'] as num?) ?? 1.0).toDouble(),
       textSize: ((map['textSize'] as num?) ?? 1.0).toDouble(),
+      hideDevice: (map['hideDevice'] as bool?) ?? false,
+      headColor: (map['headColor'] as int?) ?? 0,
+      subColor: (map['subColor'] as int?) ?? 0,
+      textDx: ((map['textDx'] as num?) ?? 0.0).toDouble(),
+      textDy: ((map['textDy'] as num?) ?? 0.0).toDouble(),
+      deviceDx: ((map['deviceDx'] as num?) ?? 0.0).toDouble(),
+      deviceDy: ((map['deviceDy'] as num?) ?? 0.0).toDouble(),
       bgStart: map['bgStart'] as int?,
       bgEnd: map['bgEnd'] as int?,
       bgDir: map['bgDir'] == null

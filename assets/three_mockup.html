@@ -632,6 +632,8 @@
       if (hasText && sceneData.layout === 'textRight') cx = 0.26;
       if (hasText && sceneData.layout === 'textTop') { cy = 0.63; zoom = 0.68; }
       camera.zoom = zoom;
+      cx += sceneData.deviceDx || 0; // geseran pilihan pengguna
+      cy += sceneData.deviceDy || 0;
       camera.setViewOffset(w, h, (0.5 - cx) * w, (0.5 - cy) * h, w, h);
 
       // Laptop lebih lebar: dimiringkan agar keyboard terlihat & diperkecil agar muat
@@ -655,8 +657,10 @@
       }
       device.scale.multiplyScalar(sceneData.deviceSize || 1); // ukuran pilihan pengguna
 
+      device.visible = !sceneData.hideDevice;
+
       // Bayangan hanya untuk bidikan seluruh badan perangkat
-      shadow.visible = !shot || sceneData.motion === 'showroom';
+      shadow.visible = !sceneData.hideDevice && (!shot || sceneData.motion === 'showroom');
       shadow.position.set(device.position.x, device === phone ? -1.55 : -1.0, -0.6);
       shadow.scale.set((device === phone ? 2.6 : 4.4) * device.scale.x, 0.45 * device.scale.x, 1);
       applyEffect(t);
@@ -686,7 +690,8 @@
         ctx.drawImage(img, lx + (box - img.width * k) / 2, h * 0.04 + (box - img.height * k) / 2, img.width * k, img.height * k);
       }
       const enter = 1 - Math.pow(1 - Math.min(t / 0.25, 1), 3);
-      const top = d.layout === 'textTop';
+      const centered = d.hideDevice;
+      const top = centered || d.layout === 'textTop';
       const size = w * (w > h ? 0.048 : 0.072) * (d.textSize || 1);
       const subSize = size * 0.52;
       const maxW = w * (top ? 0.86 : 0.43);
@@ -695,7 +700,7 @@
       ctx.save();
       ctx.textAlign = top ? 'center' : d.layout === 'textRight' ? 'right' : 'left';
       ctx.textBaseline = 'top';
-      ctx.fillStyle = d.textColor;
+      ctx.fillStyle = d.headColor || d.textColor;
 
       // Pemenggalan baris dihitung dari teks penuh agar typewriter tidak meloncat
       const family = d.font ? `'${d.font}', sans-serif` : 'sans-serif';
@@ -705,7 +710,9 @@
       ctx.font = `${subSize}px ${family}`;
       const sub = d.subheadline ? wrap(ctx, d.subheadline, maxW) : [];
       const total = head.length * size * 1.15 + size * 0.3 + sub.length * subSize * 1.3;
-      let y = top ? h * 0.06 : (h - total) / 2;
+      let y = top && !centered ? h * 0.06 : (h - total) / 2;
+      const baseY = y;
+      ctx.translate((d.textDx || 0) * w, (d.textDy || 0) * h);
 
       if (d.textAnim !== 'none' && d.textAnim !== 'typewriter') ctx.globalAlpha = enter;
       if (d.textAnim === 'slideUp') y += (1 - enter) * size;
@@ -802,13 +809,28 @@
         chars -= line.length + 1;
         y += size * 1.15;
       }
-      ctx.fillStyle = d.textColor;
+      ctx.fillStyle = d.subColor || d.textColor;
       y += size * 0.3;
       ctx.font = `${subSize}px ${family}`;
       ctx.globalAlpha *= 0.82;
       for (const line of sub) {
         ctx.fillText(line, startX(line), y);
         y += subSize * 1.3;
+      }
+      // Kotak penanda saat digeser (hanya di preview)
+      if (d.dragging) {
+        ctx.font = `bold ${size}px ${family}`;
+        let bw = Math.max(0, ...head.map((l) => ctx.measureText(l).width));
+        ctx.font = `${subSize}px ${family}`;
+        bw = Math.max(bw, ...sub.map((l) => ctx.measureText(l).width));
+        const bx = align === 'center' ? x - bw / 2 : align === 'right' ? x - bw : x;
+        ctx.globalAlpha = 1;
+        ctx.filter = 'none';
+        ctx.shadowColor = 'transparent';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(2, w * 0.003);
+        ctx.setLineDash([w * 0.012, w * 0.008]);
+        ctx.strokeRect(bx - w * 0.012, baseY - w * 0.012, bw + w * 0.024, total + w * 0.024);
       }
       ctx.restore();
 
@@ -841,6 +863,32 @@
     overlay.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none';
     document.body.appendChild(overlay);
 
+    // Kotak penanda di sekeliling mockup saat digeser (hanya di preview)
+    function drawDeviceBox(ctx, w, h) {
+      scene.updateMatrixWorld();
+      camera.updateMatrixWorld();
+      const v = new THREE.Vector3();
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      device.traverseVisible((o) => {
+        if (!o.isMesh) return;
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        const { min, max } = o.geometry.boundingBox;
+        for (let i = 0; i < 8; i++) {
+          v.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z)
+            .applyMatrix4(o.matrixWorld).project(camera);
+          const px = ((v.x + 1) / 2) * w, py = ((1 - v.y) / 2) * h;
+          x0 = Math.min(x0, px); x1 = Math.max(x1, px);
+          y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+        }
+      });
+      ctx.save();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(2, w * 0.003);
+      ctx.setLineDash([w * 0.012, w * 0.008]);
+      ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.restore();
+    }
+
     function drawOverlay(t) {
       const c = renderer.domElement;
       if (overlay.width !== c.width || overlay.height !== c.height) {
@@ -849,7 +897,8 @@
       }
       const ctx = overlay.getContext('2d');
       ctx.clearRect(0, 0, overlay.width, overlay.height);
-      drawText(ctx, overlay.width, overlay.height, t);
+      drawText(ctx, overlay.width, overlay.height, sceneData.dragging ? 0.5 : t);
+      if (sceneData.draggingDevice) drawDeviceBox(ctx, overlay.width, overlay.height);
     }
 
     // Background video: frame WebGL transparan, jadi digambar ulang di atas warna project

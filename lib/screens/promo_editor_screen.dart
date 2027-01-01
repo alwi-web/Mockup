@@ -62,6 +62,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
   bool _useThreeDMode = false;
   String _threeDModel = 'samsung'; // 'samsung' | 'iphone' | 'laptop' | 'macbook'
   bool _isExporting = false;
+  bool _draggingText = false;
+  bool _draggingDevice = false;
   bool _isSpeaking = false;
   double _exportProgress = 0.0;
   String _exportStatus = '';
@@ -291,6 +293,12 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
     _updateConfig(_config.copyWith(scenes: list), updateDuration: true);
   }
 
+  /// Warna '#rrggbb'; 0 = ikut warna teks global.
+  String _cssColor(int argb) {
+    final value = argb == 0 ? _config.textColor.toARGB32() : argb;
+    return '#${value.toRadixString(16).padLeft(8, '0').substring(2)}';
+  }
+
   List<int> get _sceneCutsMs {
     if (!_config.transition) return const [];
     final cuts = <int>[];
@@ -357,6 +365,77 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       _config.copyWith(scenes: list),
       updateDuration: updateDuration,
     );
+  }
+
+  /// Mulai menggeser: yang paling dekat dengan jari (tulisan atau mockup)
+  /// dipilih, dan preview dikunci pada scene yang sedang terlihat.
+  void _startDrag(Offset touch, Size size) {
+    if (_isExporting) return;
+    final index = _useThreeDMode
+        ? _selectedSceneIndex.clamp(0, _config.scenes.length - 1)
+        : _resolveSceneAt(_controller.value).$1;
+    final moveDevice = _isNearDevice(index, touch, size);
+    setState(() {
+      _selectedSceneIndex = index;
+      _playAllScenes = false;
+      _draggingDevice = moveDevice;
+      _draggingText = !moveDevice;
+      _syncSceneControllers();
+    });
+    _syncControllerDuration();
+  }
+
+  bool _isNearDevice(int index, Offset touch, Size size) {
+    final scene = _config.scenes[index];
+    if (scene.hideDevice) return false;
+    if (scene.headline.isEmpty && scene.subheadline.isEmpty) return true;
+
+    final layout = switch (scene.sceneLayout) {
+      SceneLayout.autoAlternate => _isLandscape
+          ? (index.isEven ? SceneLayout.textLeft : SceneLayout.textRight)
+          : SceneLayout.textTop,
+      _ => scene.sceneLayout,
+    };
+    // Perkiraan titik tengah bawaan tiap layout.
+    final (text, device) = switch (layout) {
+      SceneLayout.textLeft => (const Offset(0.27, 0.5), const Offset(0.74, 0.5)),
+      SceneLayout.textRight => (
+          const Offset(0.73, 0.5),
+          const Offset(0.26, 0.5)
+        ),
+      _ => (const Offset(0.5, 0.15), const Offset(0.5, 0.63)),
+    };
+    double distance(Offset center, double dx, double dy) => (touch -
+            Offset((center.dx + dx) * size.width,
+                (center.dy + dy) * size.height))
+        .distance;
+    return distance(device, scene.deviceDx, scene.deviceDy) <
+        distance(text, scene.textDx, scene.textDy);
+  }
+
+  void _drag(Offset delta, Size size) {
+    final scene = _activeScene;
+    final dx = delta.dx / size.width;
+    final dy = delta.dy / size.height;
+    if (_draggingDevice) {
+      _updateActiveScene(scene.copyWith(
+        deviceDx: (scene.deviceDx + dx).clamp(-0.9, 0.9),
+        deviceDy: (scene.deviceDy + dy).clamp(-0.9, 0.9),
+      ));
+    } else if (_draggingText) {
+      _updateActiveScene(scene.copyWith(
+        textDx: (scene.textDx + dx).clamp(-0.9, 0.9),
+        textDy: (scene.textDy + dy).clamp(-0.9, 0.9),
+      ));
+    }
+  }
+
+  void _endDrag() {
+    if (!mounted) return;
+    setState(() {
+      _draggingText = false;
+      _draggingDevice = false;
+    });
   }
 
   void _selectScene(int index) {
@@ -676,6 +755,15 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
       'textExit': scene.textExit.name,
       'deviceSize': scene.deviceSize,
       'textSize': scene.textSize,
+      'hideDevice': scene.hideDevice,
+      'headColor': _cssColor(scene.headColor),
+      'subColor': _cssColor(scene.subColor),
+      'textDx': scene.textDx,
+      'textDy': scene.textDy,
+      'dragging': _draggingText && !_isExporting,
+      'deviceDx': scene.deviceDx,
+      'deviceDy': scene.deviceDy,
+      'draggingDevice': _draggingDevice && !_isExporting,
       'extra1': scene.extraImage1,
       'extra2': scene.extraImage2,
       'logo': _config.logoFor(index),
@@ -965,7 +1053,16 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                   aspectRatio: _config.numericAspectRatio,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: _useThreeDMode
+                    child: LayoutBuilder(
+                      builder: (context, box) => GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onPanStart: (d) =>
+                            _startDrag(d.localPosition, box.biggest),
+                        onPanUpdate: (d) => _drag(d.delta, box.biggest),
+                        onPanEnd: (_) => _endDrag(),
+                        onPanCancel: _endDrag,
+                        child: IgnorePointer(
+                          child: _useThreeDMode
                         ? Container(
                             decoration: _config.decorationFor(_selectedSceneIndex
                                 .clamp(0, _config.scenes.length - 1)),
@@ -994,6 +1091,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                             key: _previewBoundaryKey,
                             child: _buildCanvas(),
                           ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1319,6 +1419,71 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                     scene.copyWith(extraImage1: '', extraImage2: '')),
               ),
           ],
+        ),
+        const SizedBox(height: 14),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Sembunyikan mockup (hanya tulisan)'),
+          value: scene.hideDevice,
+          onChanged: (val) =>
+              _updateActiveScene(scene.copyWith(hideDevice: val)),
+        ),
+        const Text('Warna Tulisan',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _colorChip(
+              label: 'Judul',
+              color: scene.headColor == 0
+                  ? _config.textColor
+                  : Color(scene.headColor),
+              onTap: () => _pickColor(
+                title: 'Warna Judul',
+                current: scene.headColor == 0
+                    ? _config.textColor
+                    : Color(scene.headColor),
+                onSelected: (c) => _updateActiveScene(
+                    _activeScene.copyWith(headColor: c.toARGB32())),
+              ),
+            ),
+            _colorChip(
+              label: 'Subjudul',
+              color: scene.subColor == 0
+                  ? _config.textColor
+                  : Color(scene.subColor),
+              onTap: () => _pickColor(
+                title: 'Warna Subjudul',
+                current: scene.subColor == 0
+                    ? _config.textColor
+                    : Color(scene.subColor),
+                onSelected: (c) => _updateActiveScene(
+                    _activeScene.copyWith(subColor: c.toARGB32())),
+              ),
+            ),
+            TextButton(
+              onPressed: () => _updateActiveScene(
+                  scene.copyWith(headColor: 0, subColor: 0)),
+              child: const Text('Warna bawaan'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        const Text('Geser tulisan atau mockup langsung di preview dengan jari.',
+            style: TextStyle(fontSize: 12)),
+        TextButton.icon(
+          icon: const Icon(Icons.center_focus_strong_rounded),
+          label: const Text('Kembalikan posisi tulisan'),
+          onPressed: () =>
+              _updateActiveScene(scene.copyWith(textDx: 0, textDy: 0)),
+        ),
+        TextButton.icon(
+          icon: const Icon(Icons.phone_android_rounded),
+          label: const Text('Kembalikan posisi mockup'),
+          onPressed: () =>
+              _updateActiveScene(scene.copyWith(deviceDx: 0, deviceDy: 0)),
         ),
         const SizedBox(height: 14),
         Text('Ukuran Mockup: ${(scene.deviceSize * 100).round()}%',
@@ -2170,14 +2335,43 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
               _ => scene.sceneLayout,
             };
 
-            final isSideBySide = effectiveLayout == SceneLayout.textLeft ||
-                effectiveLayout == SceneLayout.textRight;
+            final isSideBySide = !scene.hideDevice &&
+                (effectiveLayout == SceneLayout.textLeft ||
+                    effectiveLayout == SceneLayout.textRight);
             final textOnLeft = effectiveLayout == SceneLayout.textLeft;
             final baseTiltDirection = textOnLeft ? -1.0 : 1.0;
 
             final cta = sceneIdx == _config.scenes.length - 1
                 ? _config.ctaText.trim()
                 : '';
+
+            // Tulisan bisa digeser; kotaknya hanya tampil saat sedang digeser.
+            Widget movable(Widget text) => Transform.translate(
+                  offset: Offset(scene.textDx * w, scene.textDy * h),
+                  child: _draggingText && !_isExporting
+                      ? DecoratedBox(
+                          position: DecorationPosition.foreground,
+                          decoration: BoxDecoration(
+                            border: Border.all(color: Colors.white, width: 1.5),
+                          ),
+                          child: text,
+                        )
+                      : text,
+                );
+            final textT = _draggingText ? 0.5 : localT;
+            Widget movableDevice(Widget mockup) => Transform.translate(
+                  offset: Offset(scene.deviceDx * w, scene.deviceDy * h),
+                  child: _draggingDevice && !_isExporting
+                      ? DecoratedBox(
+                          position: DecorationPosition.foreground,
+                          decoration: BoxDecoration(
+                            border: Border.all(color: Colors.white, width: 1.5),
+                          ),
+                          child: mockup,
+                        )
+                      : mockup,
+                );
+            final deviceT = _draggingDevice ? 0.5 : localT;
 
             final canvas = Container(
               width: w,
@@ -2187,7 +2381,17 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                 horizontal: w * (isSideBySide ? 0.05 : 0.08),
                 vertical: h * 0.055,
               ),
-              child: isSideBySide
+              child: scene.hideDevice
+                  ? Center(
+                      child: movable(_buildAnimatedText(
+                        scene,
+                        textT,
+                        w,
+                        TextAlign.center,
+                        isSideBySide: false,
+                      )),
+                    )
+                  : isSideBySide
                   ? Row(
                       children: textOnLeft
                           ? [
@@ -2195,24 +2399,24 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                                 flex: 5,
                                 child: Align(
                                   alignment: Alignment.centerLeft,
-                                  child: _buildAnimatedText(
+                                  child: movable(_buildAnimatedText(
                                     scene,
-                                    localT,
+                                    textT,
                                     w,
                                     TextAlign.left,
                                     isSideBySide: true,
-                                  ),
+                                  )),
                                 ),
                               ),
                               SizedBox(width: w * 0.03),
                               Expanded(
                                 flex: 4,
                                 child: Center(
-                                  child: _buildAnimatedDevice(
+                                  child: movableDevice(_buildAnimatedDevice(
                                     scene,
-                                    localT,
+                                    deviceT,
                                     baseTiltDirection,
-                                  ),
+                                  )),
                                 ),
                               ),
                             ]
@@ -2220,11 +2424,11 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                               Expanded(
                                 flex: 4,
                                 child: Center(
-                                  child: _buildAnimatedDevice(
+                                  child: movableDevice(_buildAnimatedDevice(
                                     scene,
-                                    localT,
+                                    deviceT,
                                     baseTiltDirection,
-                                  ),
+                                  )),
                                 ),
                               ),
                               SizedBox(width: w * 0.03),
@@ -2232,30 +2436,31 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
                                 flex: 5,
                                 child: Align(
                                   alignment: Alignment.centerRight,
-                                  child: _buildAnimatedText(
+                                  child: movable(_buildAnimatedText(
                                     scene,
-                                    localT,
+                                    textT,
                                     w,
                                     TextAlign.right,
                                     isSideBySide: true,
-                                  ),
+                                  )),
                                 ),
                               ),
                             ],
                     )
                   : Column(
                       children: [
-                        _buildAnimatedText(
+                        movable(_buildAnimatedText(
                           scene,
-                          localT,
+                          textT,
                           w,
                           TextAlign.center,
                           isSideBySide: false,
-                        ),
+                        )),
                         SizedBox(height: h * 0.035),
                         Expanded(
                           child: Center(
-                            child: _buildAnimatedDevice(scene, localT, -1.0),
+                            child: movableDevice(
+                                _buildAnimatedDevice(scene, deviceT, -1.0)),
                           ),
                         ),
                       ],
@@ -2466,7 +2671,9 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
         );
 
     Widget head = headText(headStyle.copyWith(
-      color: fx == TextEffect.highlight ? Colors.black : textColor,
+      color: fx == TextEffect.highlight
+          ? Colors.black
+          : (scene.headColor == 0 ? textColor : Color(scene.headColor)),
       backgroundColor:
           fx == TextEffect.highlight ? const Color(0xFFFACC15) : null,
       shadows: shadows,
@@ -2507,7 +2714,8 @@ class _PromoEditorScreenState extends State<PromoEditorScreen>
             softWrap: true,
             style: TextStyle(
               fontFamily: family,
-              color: textColor.withValues(alpha: 0.82),
+              color: (scene.subColor == 0 ? textColor : Color(scene.subColor))
+                  .withValues(alpha: 0.82),
               fontSize: subheadlineSize,
               height: 1.25,
               shadows: shadows,
